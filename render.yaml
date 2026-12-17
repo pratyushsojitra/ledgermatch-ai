@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: ledgermatch-api
+    runtime: node
+    plan: free
+    buildCommand: corepack enable && pnpm install && pnpm --filter @ledgermatch/domain --filter @ledgermatch/config --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/api build
+    startCommand: node apps/api/dist/server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEB_ORIGIN
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY_BASE64
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_EXTRACTION_MODEL
+        value: gpt-6-luna

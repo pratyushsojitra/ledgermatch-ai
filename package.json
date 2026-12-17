@@ -1,0 +1,20 @@
+{
+  "name": "ledgermatch",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @ledgermatch/api dev",
+    "dev:worker": "pnpm --filter @ledgermatch/worker dev",
+    "dev:web": "pnpm --filter @ledgermatch/web dev",
+    "db:migrate": "node migrations/run-migrations.mjs",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "eval:smoke": "pnpm --filter @ledgermatch/evals test"
+  },
+  "devDependencies": {
+    "pg": "^8.13.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

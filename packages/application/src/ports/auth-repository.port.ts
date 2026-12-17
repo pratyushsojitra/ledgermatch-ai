@@ -1,0 +1,54 @@
+export interface AuthMemberRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly email: string;
+  readonly fullName: string | null;
+  readonly passwordHash: string | null;
+  readonly role: string;
+  readonly status: string;
+}
+
+export interface CreatedWorkspaceResult {
+  readonly user: {
+    readonly id: string;
+    readonly email: string;
+    readonly fullName: string;
+    readonly role: string;
+  };
+  readonly tenant: {
+    readonly id: string;
+    readonly name: string;
+    readonly slug: string;
+  };
+  readonly defaultClient: {
+    readonly id: string;
+    readonly ingestionAlias: string;
+  };
+}
+
+export interface WorkspaceContextResult {
+  readonly tenant: {
+    readonly id: string;
+    readonly name: string;
+    readonly slug: string;
+    readonly plan_code: string;
+  } | null;
+  readonly clients: Array<{
+    readonly id: string;
+    readonly display_name: string;
+    readonly ingestion_alias: string;
+    readonly default_currency: string;
+  }>;
+}
+
+export interface AuthRepositoryPort {
+  findMemberByEmail(email: string): Promise<AuthMemberRecord | null>;
+  createTenantWorkspace(input: {
+    firmName: string;
+    fullName: string;
+    email: string;
+    passwordHash: string;
+  }): Promise<CreatedWorkspaceResult>;
+  getWorkspaceContext(tenantId: string, membershipId: string): Promise<WorkspaceContextResult>;
+}

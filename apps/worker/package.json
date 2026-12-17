@@ -1,0 +1,23 @@
+{
+  "name": "@ledgermatch/worker",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./src/worker.ts",
+  "scripts": {
+    "dev": "tsx watch src/worker.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ledgermatch/application": "workspace:*",
+    "@ledgermatch/config": "workspace:*",
+    "@ledgermatch/domain": "workspace:*",
+    "@ledgermatch/infrastructure": "workspace:*",
+    "bullmq": "^5.34.3",
+    "ioredis": "^5.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
