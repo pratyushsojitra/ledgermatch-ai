@@ -5,19 +5,23 @@
   "main": "./src/worker.ts",
   "scripts": {
     "dev": "tsx watch src/worker.ts",
-    "typecheck": "tsc --noEmit"
+    "build": "tsc",
+    "start": "node dist/worker.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
     "@ledgermatch/application": "workspace:*",
     "@ledgermatch/config": "workspace:*",
     "@ledgermatch/domain": "workspace:*",
     "@ledgermatch/infrastructure": "workspace:*",
-    "bullmq": "^5.34.3",
-    "ioredis": "^5.4.2"
+    "pg": "^8.13.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.1",
+    "@types/pg": "^8.11.10",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
   }
 }

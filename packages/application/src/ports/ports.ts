@@ -2,6 +2,7 @@ import type { ExtractedInvoiceDto } from '../dto/extracted-invoice.dto.js';
 
 export interface ExtractionMetadata {
   readonly model: string;
+  readonly method?: 'text' | 'vision';
   readonly promptVersion: string;
   readonly schemaVersion: string;
   readonly inputTokens: number;

@@ -3,10 +3,16 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { API_URL, apiFetch } from '../../lib/api';
+import { API_URL, apiFetch, getCsrfToken } from '../../lib/api';
 
 interface MeResponse {
-  user: { id: string; email: string; role: string };
+  user: {
+    id: string;
+    email: string;
+    role: string;
+    emailVerified?: boolean;
+    totpEnabled?: boolean;
+  };
   tenant: { id: string; name: string; slug: string; plan_code: string } | null;
   clients: Array<{
     id: string;
@@ -14,6 +20,15 @@ interface MeResponse {
     ingestion_alias: string;
     default_currency: string;
   }>;
+}
+
+interface BillingUsageResponse {
+  plan_code: string;
+  subscription_status: string;
+  pilot_docs_used: number;
+  pilot_docs_limit: number;
+  entitlements: { docs_per_month: number; max_clients: number; max_users: number; extractions_per_month: number };
+  usage: { docs_this_month: number; clients: number; users: number; extractions_this_month: number };
 }
 
 interface InvoiceSummary {
@@ -78,11 +93,15 @@ interface InvoiceDetail extends InvoiceSummary {
 
 type TabKey = 'queue' | 'pos' | 'vendors' | 'integrations';
 
+const ZERO_DECIMAL_CURRENCIES = new Set(['JPY', 'KRW', 'VND', 'CLP', 'ISK']);
+const THREE_DECIMAL_CURRENCIES = new Set(['KWD', 'BHD', 'OMR', 'JOD', 'TND']);
+
 function formatMinor(minor: number | null, currency: string | null): string {
   if (minor === null) return '-';
-  const cur = currency ?? 'USD';
-  const divisor = cur === 'JPY' ? 1 : 100;
-  return `${cur} ${(minor / divisor).toFixed(cur === 'JPY' ? 0 : 2)}`;
+  const cur = (currency ?? 'USD').toUpperCase();
+  const exp = ZERO_DECIMAL_CURRENCIES.has(cur) ? 0 : THREE_DECIMAL_CURRENCIES.has(cur) ? 3 : 2;
+  const divisor = 10 ** exp;
+  return `${cur} ${(minor / divisor).toFixed(exp)}`;
 }
 
 function downloadSampleCsv(filename: string, content: string) {
@@ -109,14 +128,22 @@ export default function DashboardPage() {
   const [detail, setDetail] = useState<InvoiceDetail | null>(null);
 
   const [overrideReason, setOverrideReason] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [totpEnrollData, setTotpEnrollData] = useState<{ secret: string; otpauthUri: string; recoveryCodes: string[] } | null>(null);
   const [qboConnected, setQboConnected] = useState(false);
   const [billingPlan, setBillingPlan] = useState('pilot');
+  const [billingUsage, setBillingUsage] = useState<BillingUsageResponse | null>(null);
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const [newClientName, setNewClientName] = useState('');
+  const [newClientCurrency, setNewClientCurrency] = useState('USD');
+  const [priceTolBps, setPriceTolBps] = useState(100);
+  const [qtyTolBps, setQtyTolBps] = useState(0);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const clientId = me?.clients[0]?.id ?? null;
+  const clientId = selectedClientId ?? me?.clients[0]?.id ?? null;
 
   const refreshAll = useCallback(async (cid: string, selectId?: string) => {
     const [invRes, poRes, venRes] = await Promise.all([
@@ -144,14 +171,16 @@ export default function DashboardPage() {
         setMe(userRes);
         const cid = userRes.clients[0]?.id;
         if (cid) {
+          setSelectedClientId(cid);
           await refreshAll(cid);
           apiFetch<{ connected: boolean }>(`/v1/qbo/status?clientId=${cid}`)
             .then((q) => setQboConnected(q.connected))
             .catch(() => {});
         }
-        apiFetch<{ plan_code?: string }>('/v1/billing/status')
+        apiFetch<BillingUsageResponse>('/v1/billing/usage')
           .then((b) => {
             if (b.plan_code) setBillingPlan(b.plan_code);
+            setBillingUsage(b);
           })
           .catch(() => {});
       })
@@ -272,14 +301,28 @@ export default function DashboardPage() {
     try {
       const formData = new FormData();
       formData.append('file', file);
+      const csrf = getCsrfToken();
       const res = await fetch(`${API_URL}/v1/invoices/upload-pdf?clientId=${clientId}`, {
         method: 'POST',
         credentials: 'include',
+        headers: csrf ? { 'X-CSRF-Token': csrf } : {},
         body: formData,
       });
-      const data = await res.json();
+      const data = (await res.json()) as { invoiceId?: string; status?: string; error?: string };
       if (!res.ok) throw new Error(data.error ?? 'PDF upload failed');
-      setStatusMsg(`Uploaded & reconciled ${file.name}!`);
+
+      if (res.status === 202 && data.invoiceId) {
+        setStatusMsg(`Queued ${file.name} for async extraction & reconciliation...`);
+        for (let attempt = 0; attempt < 20; attempt++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const poll = await apiFetch<{ status: string }>(`/v1/invoices/${data.invoiceId}/status`).catch(() => null);
+          if (poll && poll.status !== 'queued' && poll.status !== 'extracting') {
+            break;
+          }
+        }
+      }
+
+      setStatusMsg(`Processed ${file.name}!`);
       setTab('queue');
       await refreshAll(clientId, data.invoiceId);
     } catch (err) {
@@ -301,11 +344,18 @@ export default function DashboardPage() {
     setStatusMsg(null);
     try {
       const csvText = await file.text();
-      const res = await apiFetch<{ processedRows: number }>(`/v1/imports/${kind}`, {
-        method: 'POST',
-        body: JSON.stringify({ clientId, csvText }),
-      });
-      setStatusMsg(`Imported ${res.processedRows} rows from ${file.name}.`);
+      const res = await apiFetch<{ imported: number; rejected: Array<{ row: number; reason: string }> }>(
+        `/v1/imports/${kind}`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ clientId, csvText }),
+        },
+      );
+      const rejMsg =
+        res.rejected && res.rejected.length > 0
+          ? ` (${res.rejected.length} rejected: row ${res.rejected[0]!.row} - ${res.rejected[0]!.reason})`
+          : '';
+      setStatusMsg(`Imported ${res.imported} rows from ${file.name}${rejMsg}.`);
       await refreshAll(clientId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'CSV import failed');
@@ -323,6 +373,7 @@ export default function DashboardPage() {
     try {
       await apiFetch(`/v1/invoices/${detail.id}/decision`, {
         method: 'POST',
+        headers: totpCode.trim() ? { 'X-TOTP-Code': totpCode.trim() } : {},
         body: JSON.stringify({
           decision,
           reason: overrideReason || undefined,
@@ -370,9 +421,14 @@ export default function DashboardPage() {
     );
   }
 
-  const defaultClient = me.clients[0];
-  const pendingCount = invoices.filter((i) => i.status === 'needs_review').length;
+  const activeClient = me.clients.find((c) => c.id === clientId) ?? me.clients[0];
+  const pendingCount = invoices.filter((i) => i.status === 'needs_review' || i.status === 'ready_to_approve').length;
+  const distinctCurrencies = new Set(invoices.map((i) => i.currency).filter(Boolean));
   const totalMinorSum = invoices.reduce((acc, i) => acc + (i.totalMinor ?? 0), 0);
+  const kpiTotalDisplay =
+    distinctCurrencies.size > 1
+      ? 'Mixed currencies'
+      : formatMinor(totalMinorSum, [...distinctCurrencies][0] ?? 'USD');
 
   return (
     <div className="app-shell">
@@ -393,13 +449,25 @@ export default function DashboardPage() {
               borderRadius: 10,
             }}
           >
-            <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Active Firm</div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>Active Firm &amp; Client</div>
             <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>
               {me.tenant?.name ?? 'Workspace'}
             </div>
-            <div style={{ fontSize: '0.76rem', color: 'var(--accent)', marginTop: 2 }}>
-              ● {defaultClient?.display_name ?? 'Default Client'}
-            </div>
+            <select
+              value={clientId ?? ''}
+              onChange={(e) => {
+                const cid = e.target.value;
+                setSelectedClientId(cid);
+                void refreshAll(cid);
+              }}
+              style={{ marginTop: 6, width: '100%', fontSize: '0.8rem' }}
+            >
+              {me.clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.display_name} ({c.default_currency})
+                </option>
+              ))}
+            </select>
           </div>
 
           <nav className="sidebar-nav" aria-label="Workspace Sections">
@@ -530,6 +598,49 @@ export default function DashboardPage() {
         )}
         {errorMsg && <div className="error-box">{errorMsg}</div>}
 
+        {me.user.emailVerified === false && (
+          <div
+            className="card"
+            style={{
+              marginBottom: 16,
+              borderColor: 'var(--warning)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <span style={{ fontSize: '0.88rem' }}>
+              Please verify your email address to unlock PDF uploads and QuickBooks sync.
+            </span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setErrorMsg(null);
+                  try {
+                    await apiFetch('/v1/auth/resend-verification', { method: 'POST' });
+                    setStatusMsg('Verification email resent. Check your inbox or dev console.');
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : 'Resend failed');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Resend Verification
+              </button>
+              <Link href="/verify-email" className="btn btn-primary">
+                Enter Token
+              </Link>
+            </div>
+          </div>
+        )}
+
         {/* KPI Cards */}
         <div className="grid-4" style={{ marginBottom: 24 }}>
           <article className="card">
@@ -549,7 +660,7 @@ export default function DashboardPage() {
           </article>
           <article className="card">
             <p style={{ fontSize: '0.8rem', marginBottom: 4 }}>Total Payables Tracked</p>
-            <h3 style={{ fontSize: '1.45rem' }}>{formatMinor(totalMinorSum, 'USD')}</h3>
+            <h3 style={{ fontSize: '1.45rem' }}>{kpiTotalDisplay}</h3>
           </article>
           <article className="card">
             <p style={{ fontSize: '0.8rem', marginBottom: 4 }}>Open POs / Vendors</p>
@@ -716,7 +827,28 @@ export default function DashboardPage() {
                               </div>
                             </td>
                             <td>
-                              {line.quantity} {line.uom}
+                              <input
+                                type="text"
+                                defaultValue={line.quantity ?? '0'}
+                                style={{ width: 64, fontSize: '0.8rem' }}
+                                onBlur={async (e) => {
+                                  const nextQty = e.target.value.trim();
+                                  if (!nextQty || nextQty === (line.quantity ?? '0') || !clientId) return;
+                                  try {
+                                    await apiFetch(`/v1/invoices/${detail.id}/lines`, {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({
+                                        lines: [{ id: line.id, quantity: nextQty }],
+                                      }),
+                                    });
+                                    setStatusMsg(`Updated line #${line.lineNo} quantity.`);
+                                    await refreshAll(clientId, detail.id);
+                                  } catch (err) {
+                                    setErrorMsg(err instanceof Error ? err.message : 'Line update failed');
+                                  }
+                                }}
+                              />{' '}
+                              {line.uom}
                             </td>
                             <td>{formatMinor(line.unitPriceMinor, detail.currency)}</td>
                             <td>
@@ -726,6 +858,23 @@ export default function DashboardPage() {
                         ))}
                       </tbody>
                     </table>
+                  </div>
+
+                  <div style={{ marginBottom: 16 }}>
+                    <strong style={{ fontSize: '0.86rem', display: 'block', marginBottom: 6 }}>
+                      Source Invoice PDF Preview
+                    </strong>
+                    <iframe
+                      title={`Invoice PDF ${detail.invoiceNumber ?? detail.id}`}
+                      src={`${API_URL}/v1/invoices/${detail.id}/pdf`}
+                      style={{
+                        width: '100%',
+                        height: 260,
+                        border: '1px solid var(--border)',
+                        borderRadius: 8,
+                        background: '#fff',
+                      }}
+                    />
                   </div>
 
                   {detail.disputeEmailDraft && (
@@ -780,6 +929,20 @@ export default function DashboardPage() {
                       placeholder="e.g. Buyer approved 3.2% price hike per quote Q-883"
                     />
                   </div>
+
+                  {me.user.totpEnabled && (
+                    <div className="form-group">
+                      <label htmlFor="totpCode">2FA Authenticator Code (TOTP)</label>
+                      <input
+                        id="totpCode"
+                        type="text"
+                        value={totpCode}
+                        onChange={(e) => setTotpCode(e.target.value)}
+                        placeholder="6-digit code"
+                        maxLength={8}
+                      />
+                    </div>
+                  )}
 
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18 }}>
                     <button
@@ -977,17 +1140,67 @@ export default function DashboardPage() {
                   marginBottom: 12,
                 }}
               >
-                {defaultClient?.ingestion_alias}
+                {activeClient?.ingestion_alias}
               </code>
               <button
                 type="button"
                 className="btn btn-secondary"
                 onClick={() =>
-                  navigator.clipboard.writeText(defaultClient?.ingestion_alias ?? '')
+                  navigator.clipboard.writeText(activeClient?.ingestion_alias ?? '')
                 }
               >
                 Copy Email Alias
               </button>
+
+              <hr style={{ margin: '16px 0', borderColor: 'var(--border)' }} />
+              <h4 style={{ fontSize: '0.95rem', marginBottom: 8 }}>Add Client Workspace</h4>
+              <div className="form-group">
+                <input
+                  type="text"
+                  placeholder="Client Name (e.g. Acme Corp)"
+                  value={newClientName}
+                  onChange={(e) => setNewClientName(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="text"
+                  value={newClientCurrency}
+                  onChange={(e) => setNewClientCurrency(e.target.value.toUpperCase())}
+                  maxLength={3}
+                  style={{ width: 72 }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy || !newClientName.trim()}
+                  onClick={async () => {
+                    setBusy(true);
+                    setErrorMsg(null);
+                    try {
+                      const created = await apiFetch<{ id: string }>('/v1/clients', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          displayName: newClientName.trim(),
+                          defaultCurrency: newClientCurrency || 'USD',
+                        }),
+                      });
+                      setNewClientName('');
+                      const freshMe = await apiFetch<MeResponse>('/v1/auth/me');
+                      setMe(freshMe);
+                      setSelectedClientId(created.id);
+                      await refreshAll(created.id);
+                      setStatusMsg('Client created.');
+                    } catch (err) {
+                      setErrorMsg(err instanceof Error ? err.message : 'Create client failed');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Create Client
+                </button>
+              </div>
             </article>
 
             <article className="card">
@@ -1002,19 +1215,197 @@ export default function DashboardPage() {
                 Uses AES-256-GCM encrypted OAuth tokens and Intuit <code>requestid</code>{' '}
                 idempotency on bill creation.
               </p>
-              <span className="badge pill-warn">Configure QBO_CLIENT_ID in .env</span>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {!qboConnected ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy || !clientId}
+                    onClick={async () => {
+                      if (!clientId) return;
+                      setBusy(true);
+                      setErrorMsg(null);
+                      try {
+                        const res = await apiFetch<{ authorizeUrl: string }>(
+                          `/v1/qbo/connect-url?clientId=${clientId}`,
+                        );
+                        window.location.href = res.authorizeUrl;
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : 'QBO connect failed');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Connect QuickBooks
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={busy || !clientId}
+                    onClick={async () => {
+                      if (!clientId) return;
+                      setBusy(true);
+                      setErrorMsg(null);
+                      try {
+                        await apiFetch('/v1/qbo/disconnect', {
+                          method: 'POST',
+                          body: JSON.stringify({ clientId }),
+                        });
+                        setQboConnected(false);
+                        setStatusMsg('QuickBooks disconnected.');
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : 'QBO disconnect failed');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Disconnect QuickBooks
+                  </button>
+                )}
+              </div>
+
+              <hr style={{ margin: '16px 0', borderColor: 'var(--border)' }} />
+              <h4 style={{ fontSize: '0.95rem', marginBottom: 8 }}>Tolerance Policy</h4>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                <label style={{ fontSize: '0.78rem' }}>
+                  Price Tol (bps)
+                  <input
+                    type="number"
+                    value={priceTolBps}
+                    onChange={(e) => setPriceTolBps(Number(e.target.value))}
+                    style={{ width: 80 }}
+                  />
+                </label>
+                <label style={{ fontSize: '0.78rem' }}>
+                  Qty Tol (bps)
+                  <input
+                    type="number"
+                    value={qtyTolBps}
+                    onChange={(e) => setQtyTolBps(Number(e.target.value))}
+                    style={{ width: 80 }}
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy || !clientId}
+                onClick={async () => {
+                  if (!clientId) return;
+                  setBusy(true);
+                  setErrorMsg(null);
+                  try {
+                    await apiFetch(`/v1/policies?clientId=${clientId}`, {
+                      method: 'PUT',
+                      body: JSON.stringify({
+                        maxPriceVarianceBps: priceTolBps,
+                        maxQtyVarianceBps: qtyTolBps,
+                      }),
+                    });
+                    setStatusMsg('Reconciliation tolerance policy saved.');
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : 'Save policy failed');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Save Policy
+              </button>
             </article>
 
             <article className="card card-highlight">
-              <h3>Plan &amp; Credit Rollover</h3>
+              <h3>Plan &amp; Billing Usage</h3>
               <p style={{ margin: '10px 0' }}>
                 Current Plan: <strong style={{ textTransform: 'uppercase' }}>{billingPlan}</strong>
+                {billingUsage && (
+                  <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--muted)' }}>
+                    Status: {billingUsage.subscription_status} · Docs this month:{' '}
+                    {billingUsage.usage.docs_this_month} / {billingUsage.entitlements.docs_per_month}
+                  </span>
+                )}
               </p>
-              <p style={{ fontSize: '0.84rem', marginBottom: 14 }}>
-                90-day credit rollover active. Boilerplate Terms &amp; Conditions pages are skipped
-                at 0 credit cost.
-              </p>
-              <span className="badge pill-ok">Dodo Payments MoR Ready</span>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setErrorMsg(null);
+                    try {
+                      const res = await apiFetch<{ checkoutUrl: string }>('/v1/billing/checkout', {
+                        method: 'POST',
+                        body: JSON.stringify({ planCode: 'pro' }),
+                      });
+                      window.location.href = res.checkoutUrl;
+                    } catch (err) {
+                      setErrorMsg(err instanceof Error ? err.message : 'Checkout failed');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Upgrade to Pro
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setErrorMsg(null);
+                    try {
+                      const res = await apiFetch<{ portalUrl: string }>('/v1/billing/portal', {
+                        method: 'POST',
+                      });
+                      window.location.href = res.portalUrl;
+                    } catch (err) {
+                      setErrorMsg(err instanceof Error ? err.message : 'Portal failed');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Billing Portal
+                </button>
+              </div>
+
+              <hr style={{ margin: '16px 0', borderColor: 'var(--border)' }} />
+              <h4 style={{ fontSize: '0.95rem', marginBottom: 8 }}>Two-Factor Auth (TOTP)</h4>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setErrorMsg(null);
+                  try {
+                    const res = await apiFetch<{
+                      secret: string;
+                      otpauthUri: string;
+                      recoveryCodes: string[];
+                    }>('/v1/auth/totp/enroll', { method: 'POST' });
+                    setTotpEnrollData(res);
+                    setStatusMsg('TOTP secret generated. Add to your authenticator app.');
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : 'TOTP enroll failed');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                {me.user.totpEnabled ? 'Re-enroll TOTP 2FA' : 'Enable TOTP 2FA'}
+              </button>
+              {totpEnrollData && (
+                <div style={{ marginTop: 10, fontSize: '0.78rem', wordBreak: 'break-all' }}>
+                  <div>Secret: <code>{totpEnrollData.secret}</code></div>
+                  <div>Recovery: {totpEnrollData.recoveryCodes.join(', ')}</div>
+                </div>
+              )}
             </article>
           </div>
         )}

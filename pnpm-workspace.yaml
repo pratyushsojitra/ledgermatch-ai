@@ -4,6 +4,7 @@ packages:
   - 'evals'
 
 allowBuilds:
+  argon2: true
   esbuild: true
   msgpackr-extract: true
   canvas: false

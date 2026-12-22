@@ -1,12 +1,36 @@
-import type { FastifyInstance } from 'fastify';
+import { createHash, randomBytes } from 'node:crypto';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import type pg from 'pg';
 import { z } from 'zod';
 import type { AuthRepositoryPort } from '@ledgermatch/application';
-import { EmailAlreadyExistsError } from '@ledgermatch/infrastructure';
-import { hashPassword, verifyPassword } from '../auth/password.js';
-import { signSessionToken } from '../auth/session.js';
-import { makeRequireAuth } from '../plugins/auth-guard.js';
-
-const SESSION_COOKIE = 'lm_session';
+import {
+  decryptSecret,
+  EmailAlreadyExistsError,
+  encryptSecret,
+} from '@ledgermatch/infrastructure';
+import type { EmailProvider } from '../auth/email-provider.js';
+import {
+  hashPasswordAsync,
+  verifyDummyPasswordAsync,
+  verifyPasswordAsync,
+} from '../auth/password.js';
+import { consumePostgresRateLimit } from '../auth/rate-limit.js';
+import {
+  computeCsrfToken,
+  createServerSession,
+  revokeAllUserSessions,
+  revokeServerSession,
+} from '../auth/session.js';
+import {
+  buildOtpAuthUri,
+  generateTotpSecret,
+  verifyTotpCode,
+} from '../auth/totp.js';
+import {
+  requireRole,
+  verifyRequestOrigin,
+  type RequireAuthHandler,
+} from '../plugins/auth-guard.js';
 
 const SignupSchema = z.object({
   fullName: z.string().trim().min(2).max(100),
@@ -21,29 +45,99 @@ const LoginSchema = z.object({
 });
 
 function parseJsonBody<T>(raw: unknown, schema: z.ZodSchema<T>): T {
-  const buf = Buffer.isBuffer(raw) ? raw.toString('utf8') : JSON.stringify(raw ?? {});
-  return schema.parse(JSON.parse(buf || '{}'));
+  let parsed: unknown;
+  try {
+    const buf = Buffer.isBuffer(raw) ? raw.toString('utf8') : JSON.stringify(raw ?? {});
+    parsed = JSON.parse(buf || '{}');
+  } catch {
+    const err = new Error('INVALID_JSON_BODY') as Error & { statusCode?: number };
+    err.statusCode = 400;
+    throw err;
+  }
+  return schema.parse(parsed);
+}
+
+function getSessionCookieName(nodeEnv: string): string {
+  return nodeEnv === 'production' ? '__Host-lm_session' : 'lm_session';
+}
+
+function setSessionCookies(
+  reply: FastifyReply,
+  rawToken: string,
+  sessionId: string,
+  jwtSecret: string,
+  nodeEnv: string,
+): void {
+  const isProd = nodeEnv === 'production';
+  const sessionCookie = getSessionCookieName(nodeEnv);
+  const csrfToken = computeCsrfToken(sessionId, jwtSecret);
+
+  reply.setCookie(sessionCookie, rawToken, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    secure: isProd,
+    maxAge: 7 * 24 * 60 * 60,
+  });
+  reply.setCookie('lm_csrf', csrfToken, {
+    httpOnly: false,
+    sameSite: 'lax',
+    path: '/',
+    secure: isProd,
+    maxAge: 7 * 24 * 60 * 60,
+  });
+}
+
+function clearSessionCookies(reply: FastifyReply, nodeEnv: string): void {
+  const isProd = nodeEnv === 'production';
+  reply.clearCookie(getSessionCookieName(nodeEnv), { path: '/', secure: isProd });
+  reply.clearCookie('lm_session', { path: '/' });
+  reply.clearCookie('__Host-lm_session', { path: '/', secure: true });
+  reply.clearCookie('lm_csrf', { path: '/', secure: isProd });
 }
 
 export async function registerAuthRoutes(
   app: FastifyInstance,
-  deps: { authRepo: AuthRepositoryPort; jwtSecret: string },
+  deps: {
+    pool: pg.Pool;
+    authRepo: AuthRepositoryPort;
+    jwtSecret: string;
+    webOrigin: string;
+    nodeEnv: string;
+    encryptionKeyBase64: string;
+    encryptionKeyVersion: string;
+    emailProvider: EmailProvider;
+    requireAuth: RequireAuthHandler;
+  },
 ) {
-  const { authRepo, jwtSecret } = deps;
-  const requireAuth = makeRequireAuth(jwtSecret);
+  const {
+    pool,
+    authRepo,
+    jwtSecret,
+    webOrigin,
+    nodeEnv,
+    encryptionKeyBase64,
+    encryptionKeyVersion,
+    emailProvider,
+    requireAuth,
+  } = deps;
 
   app.post(
     '/v1/auth/signup',
     { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } },
     async (request, reply) => {
+      if (!verifyRequestOrigin(request, webOrigin)) {
+        return reply.code(403).send({ error: 'CSRF_ORIGIN_MISMATCH' });
+      }
       const input = parseJsonBody(request.body, SignupSchema);
 
       try {
+        const passwordHash = await hashPasswordAsync(input.password);
         const created = await authRepo.createTenantWorkspace({
           firmName: input.firmName,
           fullName: input.fullName,
           email: input.email,
-          passwordHash: hashPassword(input.password),
+          passwordHash,
         });
 
         const member = await authRepo.findMemberByEmail(input.email);
@@ -51,26 +145,26 @@ export async function registerAuthRoutes(
           return reply.code(500).send({ error: 'SIGNUP_FAILED' });
         }
 
-        const token = signSessionToken(
-          {
-            userId: created.user.id,
-            membershipId: member.id,
-            tenantId: created.tenant.id,
-            email: created.user.email,
-            role: created.user.role,
-            exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-          },
-          jwtSecret,
+        const verifyToken = randomBytes(32).toString('base64url');
+        const verifyHash = createHash('sha256').update(verifyToken, 'utf8').digest();
+        await pool.query(
+          `SELECT auth_create_email_verification($1, $2, $3, $4)`,
+          [created.tenant.id, member.id, verifyHash, new Date(Date.now() + 24 * 3600_000)],
         );
-
-        reply.setCookie(SESSION_COOKIE, token, {
-          httpOnly: true,
-          sameSite: 'lax',
-          path: '/',
-          secure: process.env.NODE_ENV === 'production',
-          maxAge: 7 * 24 * 60 * 60,
+        await emailProvider.send({
+          to: member.email,
+          subject: 'Verify your LedgerMatch email',
+          text: `Verify your email with token: ${verifyToken}`,
+          token: verifyToken,
         });
 
+        const { rawToken, sessionId } = await createServerSession(pool, {
+          userId: created.user.id,
+          membershipId: member.id,
+          tenantId: created.tenant.id,
+        });
+
+        setSessionCookies(reply, rawToken, sessionId, jwtSecret, nodeEnv);
         return reply.code(201).send(created);
       } catch (err) {
         if (err instanceof EmailAlreadyExistsError) {
@@ -83,37 +177,57 @@ export async function registerAuthRoutes(
 
   app.post(
     '/v1/auth/login',
-    { config: { rateLimit: { max: 15, timeWindow: '15 minutes' } } },
+    { config: { rateLimit: { max: 30, timeWindow: '15 minutes' } } },
     async (request, reply) => {
+      if (!verifyRequestOrigin(request, webOrigin)) {
+        return reply.code(403).send({ error: 'CSRF_ORIGIN_MISMATCH' });
+      }
       const input = parseJsonBody(request.body, LoginSchema);
 
+      const rl = await consumePostgresRateLimit(
+        pool,
+        `login:${request.ip}:${input.email.toLowerCase()}`,
+        25,
+        15 * 60_000,
+      );
+      if (!rl.allowed) {
+        return reply.code(429).send({ error: 'RATE_LIMITED' });
+      }
+
       const member = await authRepo.findMemberByEmail(input.email);
-      if (!member || !member.passwordHash || !verifyPassword(input.password, member.passwordHash)) {
+      if (!member || !member.passwordHash) {
+        await verifyDummyPasswordAsync(input.password);
+        return reply.code(401).send({ error: 'INVALID_CREDENTIALS' });
+      }
+
+      if (member.lockedUntil && new Date(member.lockedUntil).getTime() > Date.now()) {
+        await verifyDummyPasswordAsync(input.password);
+        return reply.code(401).send({ error: 'INVALID_CREDENTIALS' });
+      }
+
+      const { valid, needsRehash } = await verifyPasswordAsync(input.password, member.passwordHash);
+      if (!valid) {
+        await pool.query(`SELECT auth_record_failed_login($1)`, [member.id]);
         return reply.code(401).send({ error: 'INVALID_CREDENTIALS' });
       }
       if (member.status !== 'active') {
         return reply.code(403).send({ error: 'ACCOUNT_DISABLED' });
       }
 
-      const token = signSessionToken(
-        {
-          userId: member.userId,
-          membershipId: member.id,
-          tenantId: member.tenantId,
-          email: member.email,
-          role: member.role,
-          exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-        },
-        jwtSecret,
-      );
+      await pool.query(`SELECT auth_reset_login_attempts($1)`, [member.id]);
 
-      reply.setCookie(SESSION_COOKIE, token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 7 * 24 * 60 * 60,
+      if (needsRehash) {
+        const upgradedHash = await hashPasswordAsync(input.password);
+        await authRepo.updatePasswordHash(member.id, upgradedHash);
+      }
+
+      const { rawToken, sessionId } = await createServerSession(pool, {
+        userId: member.userId,
+        membershipId: member.id,
+        tenantId: member.tenantId,
       });
+
+      setSessionCookies(reply, rawToken, sessionId, jwtSecret, nodeEnv);
 
       return reply.code(200).send({
         user: {
@@ -127,8 +241,148 @@ export async function registerAuthRoutes(
     },
   );
 
-  app.post('/v1/auth/logout', async (_request, reply) => {
-    reply.clearCookie(SESSION_COOKIE, { path: '/' });
+  app.post('/v1/auth/verify-email', async (request, reply) => {
+    if (!verifyRequestOrigin(request, webOrigin)) {
+      return reply.code(403).send({ error: 'CSRF_ORIGIN_MISMATCH' });
+    }
+    const body = parseJsonBody(request.body, z.object({ token: z.string().min(10).max(256) }));
+    const tokenHash = createHash('sha256').update(body.token, 'utf8').digest();
+    const res = await pool.query<{ auth_consume_email_verification: string | null }>(
+      `SELECT auth_consume_email_verification($1)`,
+      [tokenHash],
+    );
+    if (!res.rows[0]?.auth_consume_email_verification) {
+      return reply.code(400).send({ error: 'INVALID_OR_EXPIRED_TOKEN' });
+    }
+    return reply.code(200).send({ ok: true });
+  });
+
+  app.post('/v1/auth/resend-verification', { preHandler: [requireAuth] }, async (request, reply) => {
+    const session = request.session!;
+    const rl = await consumePostgresRateLimit(pool, `resend_verify:${session.membershipId}`, 5, 15 * 60_000);
+    if (!rl.allowed) {
+      return reply.code(429).send({ error: 'RATE_LIMITED' });
+    }
+    const verifyToken = randomBytes(32).toString('base64url');
+    const verifyHash = createHash('sha256').update(verifyToken, 'utf8').digest();
+    await pool.query(
+      `SELECT auth_create_email_verification($1, $2, $3, $4)`,
+      [session.tenantId, session.membershipId, verifyHash, new Date(Date.now() + 24 * 3600_000)],
+    );
+    await emailProvider.send({
+      to: session.email,
+      subject: 'Verify your LedgerMatch email',
+      text: `Verify your email with token: ${verifyToken}`,
+      token: verifyToken,
+    });
+    return reply.code(200).send({ ok: true });
+  });
+
+  app.post(
+    '/v1/auth/totp/enroll',
+    { preHandler: [requireAuth, requireRole(['owner', 'admin'])] },
+    async (request, reply) => {
+      const session = request.session!;
+      const secret = generateTotpSecret();
+      const otpauthUri = buildOtpAuthUri(secret, session.email);
+      const encrypted = encryptSecret(secret, encryptionKeyBase64, encryptionKeyVersion);
+
+      const recoveryCodes = Array.from({ length: 8 }, () => randomBytes(5).toString('hex'));
+      const recoveryHashes = recoveryCodes.map((c) => createHash('sha256').update(c, 'utf8').digest());
+
+      await pool.query(`SELECT auth_set_totp_secret($1, $2, $3)`, [
+        session.membershipId,
+        encrypted.ciphertext,
+        encrypted.keyVersion,
+      ]);
+      await pool.query(`SELECT auth_store_recovery_codes($1, $2, $3)`, [
+        session.tenantId,
+        session.membershipId,
+        recoveryHashes,
+      ]);
+
+      return reply.code(200).send({ secret, otpauthUri, recoveryCodes });
+    },
+  );
+
+  app.post('/v1/auth/totp/verify', { preHandler: [requireAuth] }, async (request, reply) => {
+    const session = request.session!;
+    const body = parseJsonBody(request.body, z.object({ code: z.string().min(6).max(20) }));
+    const res = await pool.query<{ totp_secret_ciphertext: Buffer | null; totp_secret_key_version: string | null }>(
+      `SELECT totp_secret_ciphertext, totp_secret_key_version FROM auth_get_totp_secret($1)`,
+      [session.membershipId],
+    );
+    const cipher = res.rows[0]?.totp_secret_ciphertext;
+    if (!cipher) {
+      return reply.code(400).send({ error: 'TOTP_NOT_ENROLLED' });
+    }
+    const secret = decryptSecret(
+      { ciphertext: cipher, keyVersion: res.rows[0]?.totp_secret_key_version ?? encryptionKeyVersion },
+      encryptionKeyBase64,
+    );
+    if (!verifyTotpCode(secret, body.code)) {
+      return reply.code(400).send({ error: 'INVALID_TOTP_CODE' });
+    }
+    return reply.code(200).send({ ok: true });
+  });
+
+  app.post('/v1/auth/forgot-password', async (request, reply) => {
+    if (!verifyRequestOrigin(request, webOrigin)) {
+      return reply.code(403).send({ error: 'CSRF_ORIGIN_MISMATCH' });
+    }
+    const body = parseJsonBody(request.body, z.object({ email: z.string().trim().email().max(254) }));
+    const member = await authRepo.findMemberByEmail(body.email);
+    if (member && member.status === 'active') {
+      const resetToken = randomBytes(32).toString('base64url');
+      const resetHash = createHash('sha256').update(resetToken, 'utf8').digest();
+      await pool.query(
+        `SELECT auth_create_password_reset($1, $2, $3, $4)`,
+        [member.tenantId, member.id, resetHash, new Date(Date.now() + 3600_000)],
+      );
+      await emailProvider.send({
+        to: member.email,
+        subject: 'Reset your LedgerMatch password',
+        text: `Reset your password with token: ${resetToken}`,
+        token: resetToken,
+      });
+    }
+    return reply.code(200).send({ ok: true });
+  });
+
+  app.post('/v1/auth/reset-password', async (request, reply) => {
+    if (!verifyRequestOrigin(request, webOrigin)) {
+      return reply.code(403).send({ error: 'CSRF_ORIGIN_MISMATCH' });
+    }
+    const body = parseJsonBody(
+      request.body,
+      z.object({ token: z.string().min(10).max(256), newPassword: z.string().min(8).max(128) }),
+    );
+    const tokenHash = createHash('sha256').update(body.token, 'utf8').digest();
+    const newHash = await hashPasswordAsync(body.newPassword);
+    const res = await pool.query<{ auth_consume_password_reset: string | null }>(
+      `SELECT auth_consume_password_reset($1, $2)`,
+      [tokenHash, newHash],
+    );
+    if (!res.rows[0]?.auth_consume_password_reset) {
+      return reply.code(400).send({ error: 'INVALID_OR_EXPIRED_TOKEN' });
+    }
+    return reply.code(200).send({ ok: true });
+  });
+
+  app.post('/v1/auth/logout', { preHandler: [requireAuth] }, async (request, reply) => {
+    const rawToken =
+      request.cookies['__Host-lm_session'] ?? request.cookies['lm_session'];
+    if (rawToken && !rawToken.includes('.')) {
+      await revokeServerSession(pool, rawToken);
+    }
+    clearSessionCookies(reply, nodeEnv);
+    return reply.code(200).send({ ok: true });
+  });
+
+  app.post('/v1/auth/logout-all', { preHandler: [requireAuth] }, async (request, reply) => {
+    const session = request.session!;
+    await revokeAllUserSessions(pool, session.userId);
+    clearSessionCookies(reply, nodeEnv);
     return reply.code(200).send({ ok: true });
   });
 
@@ -140,6 +394,8 @@ export async function registerAuthRoutes(
         id: session.userId,
         email: session.email,
         role: session.role,
+        emailVerified: Boolean(session.emailVerifiedAt),
+        totpEnabled: Boolean(session.totpEnabled),
       },
       tenant: ctx.tenant,
       clients: ctx.clients,

@@ -9,7 +9,7 @@ export interface PoCsvRow {
   readonly description: string;
   readonly orderedQty: string;
   readonly uom: string;
-  readonly unitPriceMinor: number;
+  readonly unitPriceMinor: number | bigint;
 }
 
 export interface ReceiptCsvRow {
@@ -23,6 +23,7 @@ export interface ReceiptCsvRow {
 }
 
 export interface IngestInvoiceInput {
+  readonly createdBy?: string | null;
   readonly filename: string;
   readonly sha256Hex: string;
   readonly byteSize: number;

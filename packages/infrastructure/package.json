@@ -11,7 +11,9 @@
   "dependencies": {
     "@ledgermatch/application": "workspace:*",
     "@ledgermatch/domain": "workspace:*",
-    "drizzle-orm": "^0.38.3",
+    "@napi-rs/canvas": "0.1.69",
+    "argon2": "^0.45.3",
+    "pdfjs-dist": "4.10.38",
     "pg": "^8.13.1",
     "unpdf": "^0.12.1"
   },

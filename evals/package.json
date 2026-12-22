@@ -8,7 +8,8 @@
   },
   "dependencies": {
     "@ledgermatch/application": "workspace:*",
-    "@ledgermatch/domain": "workspace:*"
+    "@ledgermatch/domain": "workspace:*",
+    "@ledgermatch/infrastructure": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.7.2",

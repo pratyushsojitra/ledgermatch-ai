@@ -13,20 +13,40 @@ const SYSTEM_PROMPT = [
   'Return JSON matching: { documentType, vendorName, invoiceNumber, invoiceDate, dueDate, currency, subtotalMinor, taxMinor, totalMinor, poReferences, lineItems: [{ description, itemCode, quantity, uom, unitPriceMinor, lineTotalMinor, page, bbox }] }.',
 ].join(' ');
 
-async function postWithRetry(url: string, body: string, maxRetries = 2): Promise<Response> {
+async function postWithRetry(
+  url: string,
+  apiKey: string,
+  body: string,
+  maxRetries = 2,
+  maxResponseBytes = 2 * 1024 * 1024,
+): Promise<{ status: number; ok: boolean; text: string }> {
   let attempt = 0;
   while (true) {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
-    if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
-      attempt += 1;
-      await new Promise((r) => setTimeout(r, 400 * attempt));
-      continue;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body,
+        signal: controller.signal,
+      });
+      if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
+        attempt += 1;
+        await new Promise((r) => setTimeout(r, 400 * attempt));
+        continue;
+      }
+      const text = await res.text();
+      if (Buffer.byteLength(text, 'utf8') > maxResponseBytes) {
+        throw new Error('GEMINI_RESPONSE_TOO_LARGE');
+      }
+      return { status: res.status, ok: res.ok, text };
+    } finally {
+      clearTimeout(timer);
     }
-    return res;
   }
 }
 
@@ -48,10 +68,11 @@ export class GeminiInvoiceExtractor implements AiExtractorPort {
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       this.config.model,
-    )}:generateContent?key=${encodeURIComponent(this.config.apiKey)}`;
+    )}:generateContent`;
 
     const res = await postWithRetry(
       url,
+      this.config.apiKey,
       JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: [{ role: 'user', parts: [{ text: combinedText }] }],
@@ -66,7 +87,7 @@ export class GeminiInvoiceExtractor implements AiExtractorPort {
       throw new Error(`GEMINI_API_ERROR_${res.status}`);
     }
 
-    const json = (await res.json()) as {
+    const json = JSON.parse(res.text) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
     };
@@ -84,6 +105,7 @@ export class GeminiInvoiceExtractor implements AiExtractorPort {
       data: parsed,
       meta: {
         model: this.config.model,
+        method: 'text',
         promptVersion: 'v1',
         schemaVersion: 'v1',
         inputTokens,
@@ -101,12 +123,12 @@ export class GeminiInvoiceExtractor implements AiExtractorPort {
   }): Promise<{ data: ExtractedInvoiceDto; meta: ExtractionMetadata }> {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       this.config.model,
-    )}:generateContent?key=${encodeURIComponent(this.config.apiKey)}`;
+    )}:generateContent`;
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const res = await postWithRetry(
+      url,
+      this.config.apiKey,
+      JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: [
           {
@@ -122,13 +144,13 @@ export class GeminiInvoiceExtractor implements AiExtractorPort {
           responseMimeType: 'application/json',
         },
       }),
-    });
+    );
 
     if (!res.ok) {
       throw new Error(`GEMINI_VISION_ERROR_${res.status}`);
     }
 
-    const json = (await res.json()) as {
+    const json = JSON.parse(res.text) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
     };
@@ -145,6 +167,7 @@ export class GeminiInvoiceExtractor implements AiExtractorPort {
       data: parsed,
       meta: {
         model: this.config.model,
+        method: 'vision',
         promptVersion: 'v1',
         schemaVersion: 'v1',
         inputTokens,

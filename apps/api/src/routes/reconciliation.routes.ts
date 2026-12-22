@@ -1,21 +1,40 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { parseDecimalMicro } from '@ledgermatch/domain';
 import {
   parseCsvRecords,
+  parseDecimalToMinorUnits,
   type AiExtractorPort,
+  type PoCsvRow,
   type ReconciliationRepositoryPort,
 } from '@ledgermatch/application';
 import {
-  extractAndClassifyPdf,
+  ForbiddenError,
   OptimisticLockConflictError,
+  PostgresReconciliationRepository,
   validateUploadBuffer,
+  type ArtifactStore,
+  type PgJobQueue,
 } from '@ledgermatch/infrastructure';
-import { assertUuidParam, makeRequireAuth } from '../plugins/auth-guard.js';
+import {
+  assertUuidParam,
+  requireEmailVerified,
+  requireRole,
+  type RequireAuthHandler,
+} from '../plugins/auth-guard.js';
 
 function parseJsonBody<T>(raw: unknown, schema: z.ZodSchema<T>): T {
-  const buf = Buffer.isBuffer(raw) ? raw.toString('utf8') : JSON.stringify(raw ?? {});
-  return schema.parse(JSON.parse(buf || '{}'));
+  let parsed: unknown;
+  try {
+    const buf = Buffer.isBuffer(raw) ? raw.toString('utf8') : JSON.stringify(raw ?? {});
+    parsed = JSON.parse(buf || '{}');
+  } catch {
+    const err = new Error('INVALID_JSON_BODY') as Error & { statusCode?: number };
+    err.statusCode = 400;
+    throw err;
+  }
+  return schema.parse(parsed);
 }
 
 const PoImportSchema = z.object({
@@ -95,72 +114,205 @@ const DecisionSchema = z.object({
 export async function registerReconciliationRoutes(
   app: FastifyInstance,
   deps: {
-    repo: ReconciliationRepositoryPort;
+    repo: PostgresReconciliationRepository;
     extractor: AiExtractorPort;
-    jwtSecret: string;
+    artifacts: ArtifactStore;
+    jobQueue: PgJobQueue;
+    requireAuth: RequireAuthHandler;
+    requireTotpStepUp?: RequireAuthHandler;
+    consumeUploadQuota?: (tenantId: string) => Promise<{ allowed: true } | { allowed: false; code: string }>;
   },
 ) {
-  const requireAuth = makeRequireAuth(deps.jwtSecret);
+  const { requireAuth } = deps;
+  const stepUpHandlers = deps.requireTotpStepUp ? [requireAuth, deps.requireTotpStepUp] : [requireAuth];
 
   app.post('/v1/imports/purchase-orders-csv', { preHandler: [requireAuth] }, async (request, reply) => {
     const body = parseJsonBody(
       request.body,
-      z.object({ clientId: z.string().uuid(), csvText: z.string().min(5).max(500_000) }),
+      z.object({
+        clientId: z.string().uuid(),
+        csvText: z.string().min(5).max(500_000),
+        allOrNothing: z.boolean().optional(),
+      }),
     );
     const records = parseCsvRecords(body.csvText);
     if (records.length === 0) {
       return reply.code(400).send({ error: 'EMPTY_CSV' });
     }
-    const rows = records.map((r, idx) => ({
-      poNumber: r['po_number'] || r['ponumber'] || '',
-      vendorName: r['vendor_name'] || r['vendor'] || '',
-      currency: (r['currency'] || 'USD').toUpperCase(),
-      lineNo: Number(r['line_no'] || r['lineno'] || idx + 1),
-      itemCode: r['item_code'] || r['sku'] || null,
-      description: r['description'] || 'PO Line',
-      orderedQty: r['ordered_qty'] || r['qty'] || '0',
-      uom: r['uom'] || 'each',
-      unitPriceMinor: Math.round(Number(r['unit_price'] || '0') * 100),
-    }));
+
+    const exponents =
+      'getCurrencyExponents' in deps.repo && typeof deps.repo.getCurrencyExponents === 'function'
+        ? await (deps.repo.getCurrencyExponents as () => Promise<Map<string, number>>)()
+        : new Map<string, number>([['USD', 2], ['EUR', 2], ['GBP', 2], ['JPY', 0], ['KWD', 3]]);
+
+    const PoCsvInputRowSchema = z.object({
+      poNumber: z.string().trim().min(1),
+      vendorName: z.string().trim().min(1),
+      currency: z.string().trim().length(3).transform((s) => s.toUpperCase()),
+      lineNo: z.coerce.number().int().positive(),
+      itemCode: z.string().trim().nullable(),
+      description: z.string().trim().min(1),
+      orderedQty: z.string().trim().min(1),
+      uom: z.string().trim().min(1),
+      unitPriceRaw: z.string().trim().min(1),
+    });
+
+    const validRows: PoCsvRow[] = [];
+    const rejected: Array<{ row: number; reason: string }> = [];
+
+    records.forEach((r, idx) => {
+      const rowNum = idx + 2;
+      const parsed = PoCsvInputRowSchema.safeParse({
+        poNumber: r['po_number'] || r['ponumber'] || '',
+        vendorName: r['vendor_name'] || r['vendor'] || '',
+        currency: r['currency'] || '',
+        lineNo: r['line_no'] || r['lineno'] || idx + 1,
+        itemCode: r['item_code'] || r['sku'] || null,
+        description: r['description'] || 'PO Line',
+        orderedQty: r['ordered_qty'] || r['qty'] || '',
+        uom: r['uom'] || 'each',
+        unitPriceRaw: r['unit_price'] ?? '',
+      });
+      if (!parsed.success) {
+        rejected.push({
+          row: rowNum,
+          reason: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+        });
+        return;
+      }
+      const exp = exponents.get(parsed.data.currency);
+      if (exp === undefined) {
+        rejected.push({ row: rowNum, reason: `Unknown or inactive currency: ${parsed.data.currency}` });
+        return;
+      }
+      try {
+        const qtyMicro = parseDecimalMicro(parsed.data.orderedQty);
+        if (qtyMicro <= 0n) {
+          rejected.push({ row: rowNum, reason: 'ordered_qty must be positive' });
+          return;
+        }
+        const unitPriceMinor = parseDecimalToMinorUnits(parsed.data.unitPriceRaw, exp);
+        if (unitPriceMinor < 0n) {
+          rejected.push({ row: rowNum, reason: 'unit_price cannot be negative' });
+          return;
+        }
+        validRows.push({
+          poNumber: parsed.data.poNumber,
+          vendorName: parsed.data.vendorName,
+          currency: parsed.data.currency,
+          lineNo: parsed.data.lineNo,
+          itemCode: parsed.data.itemCode,
+          description: parsed.data.description,
+          orderedQty: parsed.data.orderedQty,
+          uom: parsed.data.uom,
+          unitPriceMinor,
+        });
+      } catch (err) {
+        rejected.push({ row: rowNum, reason: (err as Error).message });
+      }
+    });
+
+    if (body.allOrNothing && rejected.length > 0) {
+      return reply.code(400).send({ error: 'CSV_VALIDATION_FAILED', imported: 0, rejected });
+    }
+
     const session = request.session!;
-    const res = await deps.repo.importPurchaseOrders(
-      session.tenantId,
-      session.membershipId,
-      body.clientId,
-      rows,
-    );
-    return reply.code(201).send(res);
+    let imported = 0;
+    if (validRows.length > 0) {
+      const res = await deps.repo.importPurchaseOrders(
+        session.tenantId,
+        session.membershipId,
+        body.clientId,
+        validRows,
+      );
+      imported = res.processedRows;
+    }
+    return reply.code(201).send({ imported, rejected });
   });
 
   app.post('/v1/imports/receipts-csv', { preHandler: [requireAuth] }, async (request, reply) => {
     const body = parseJsonBody(
       request.body,
-      z.object({ clientId: z.string().uuid(), csvText: z.string().min(5).max(500_000) }),
+      z.object({
+        clientId: z.string().uuid(),
+        csvText: z.string().min(5).max(500_000),
+        allOrNothing: z.boolean().optional(),
+      }),
     );
     const records = parseCsvRecords(body.csvText);
     if (records.length === 0) {
       return reply.code(400).send({ error: 'EMPTY_CSV' });
     }
-    const rows = records.map((r, idx) => ({
-      receiptNumber: r['receipt_number'] || r['grn'] || `GRN-${idx + 1}`,
-      poNumber: r['po_number'] || r['ponumber'] || '',
-      vendorName: r['vendor_name'] || r['vendor'] || '',
-      lineNo: Number(r['line_no'] || r['lineno'] || 1),
-      receivedQty: r['received_qty'] || r['qty'] || '0',
-      acceptedQty: r['accepted_qty'] || r['received_qty'] || r['qty'] || '0',
-      uom: r['uom'] || 'each',
-    }));
+
+    const ReceiptInputRowSchema = z.object({
+      receiptNumber: z.string().trim().min(1),
+      poNumber: z.string().trim().min(1),
+      vendorName: z.string().trim().min(1),
+      lineNo: z.coerce.number().int().positive(),
+      receivedQty: z.string().trim().min(1),
+      acceptedQty: z.string().trim().min(1),
+      uom: z.string().trim().min(1),
+    });
+
+    const validRows: Array<{
+      receiptNumber: string;
+      poNumber: string;
+      vendorName: string;
+      lineNo: number;
+      receivedQty: string;
+      acceptedQty: string;
+      uom: string;
+    }> = [];
+    const rejected: Array<{ row: number; reason: string }> = [];
+
+    records.forEach((r, idx) => {
+      const rowNum = idx + 2;
+      const parsed = ReceiptInputRowSchema.safeParse({
+        receiptNumber: r['receipt_number'] || r['grn'] || `GRN-${idx + 1}`,
+        poNumber: r['po_number'] || r['ponumber'] || '',
+        vendorName: r['vendor_name'] || r['vendor'] || '',
+        lineNo: r['line_no'] || r['lineno'] || 1,
+        receivedQty: r['received_qty'] || r['qty'] || '',
+        acceptedQty: r['accepted_qty'] || r['received_qty'] || r['qty'] || '',
+        uom: r['uom'] || 'each',
+      });
+      if (!parsed.success) {
+        rejected.push({
+          row: rowNum,
+          reason: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '),
+        });
+        return;
+      }
+      try {
+        if (parseDecimalMicro(parsed.data.receivedQty) < 0n || parseDecimalMicro(parsed.data.acceptedQty) < 0n) {
+          rejected.push({ row: rowNum, reason: 'Quantities cannot be negative' });
+          return;
+        }
+        validRows.push(parsed.data);
+      } catch (err) {
+        rejected.push({ row: rowNum, reason: (err as Error).message });
+      }
+    });
+
+    if (body.allOrNothing && rejected.length > 0) {
+      return reply.code(400).send({ error: 'CSV_VALIDATION_FAILED', imported: 0, rejected });
+    }
+
     const session = request.session!;
-    const res = await deps.repo.importReceipts(
-      session.tenantId,
-      session.membershipId,
-      body.clientId,
-      rows,
-    );
-    return reply.code(201).send(res);
+    let imported = 0;
+    if (validRows.length > 0) {
+      const res = await deps.repo.importReceipts(
+        session.tenantId,
+        session.membershipId,
+        body.clientId,
+        validRows,
+      );
+      imported = res.processedRows;
+    }
+    return reply.code(201).send({ imported, rejected });
   });
 
-  app.post('/v1/invoices/upload-pdf', { preHandler: [requireAuth] }, async (request, reply) => {
+  app.post('/v1/invoices/upload-pdf', { preHandler: [requireAuth, requireEmailVerified] }, async (request, reply) => {
     const query = request.query as { clientId?: unknown };
     const clientId = assertUuidParam(query.clientId, 'clientId');
     const file = await request.file();
@@ -174,50 +326,53 @@ export async function registerReconciliationRoutes(
       return reply.code(400).send({ error: guard.reason ?? 'INVALID_PDF' });
     }
 
-    const { pages } = await extractAndClassifyPdf(buffer);
-    const keptPages = pages.filter((p) => !p.skipped);
-    const { data, meta } = await deps.extractor.extractFromText({
-      pages: keptPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
-      idempotencyKey: guard.sha256Hex,
-    });
-
     const session = request.session!;
-    const result = await deps.repo.ingestAndReconcileInvoice(
+    if (deps.consumeUploadQuota) {
+      const quota = await deps.consumeUploadQuota(session.tenantId);
+      if (!quota.allowed) {
+        return reply.code(402).send({ error: quota.code });
+      }
+    }
+
+    const documentId = randomUUID();
+    const objectKey = `tenants/${session.tenantId}/clients/${clientId}/${documentId}.pdf`;
+    await deps.artifacts.putObject(objectKey, buffer, 'application/pdf');
+
+    const queued = await deps.repo.queueInvoiceDocument(
       session.tenantId,
       session.membershipId,
       clientId,
       {
+        documentId,
         filename: file.filename,
         sha256Hex: guard.sha256Hex,
         byteSize: buffer.length,
-        vendorName: data.vendorName ?? 'Unknown Vendor',
-        invoiceNumber: data.invoiceNumber ?? `PDF-${guard.sha256Hex.slice(0, 8)}`,
-        invoiceDate: data.invoiceDate ?? new Date().toISOString().slice(0, 10),
-        currency: data.currency ?? 'USD',
-        poNumber: data.poReferences[0] ?? null,
-        subtotalMinor: data.subtotalMinor ?? data.totalMinor ?? 0,
-        taxMinor: data.taxMinor ?? 0,
-        shippingMinor: 0,
-        discountMinor: 0,
-        totalMinor: data.totalMinor ?? data.subtotalMinor ?? 0,
-        lines: data.lineItems.map((l, idx) => ({
-          lineNo: idx + 1,
-          itemCode: l.itemCode,
-          description: l.description,
-          quantity: l.quantity ?? '1',
-          uom: l.uom ?? 'each',
-          unitPriceMinor: l.unitPriceMinor ?? 0,
-          lineTotalMinor: l.lineTotalMinor ?? 0,
-          evidencePage: l.page,
-        })),
+        objectKey,
+        createdBy: session.userId,
       },
     );
 
-    return reply.code(201).send({
-      ...result,
-      skippedTermsPages: pages.filter((p) => p.skipped).map((p) => p.pageNumber),
-      extractionMeta: meta,
+    await deps.jobQueue.enqueue(session.tenantId, 'reconcile_invoice', {
+      tenantId: session.tenantId,
+      clientId,
+      documentId: queued.documentId,
+      invoiceId: queued.invoiceId,
+      objectKey,
+      sha256Hex: guard.sha256Hex,
     });
+
+    return reply.code(202).send(queued);
+  });
+
+  app.get('/v1/invoices/:id/status', { preHandler: [requireAuth] }, async (request, reply) => {
+    const id = (request.params as { id: string }).id;
+    assertUuidParam(id, 'invoiceId');
+    const session = request.session!;
+    const status = await deps.repo.getInvoiceStatus(session.tenantId, session.membershipId, id);
+    if (!status) {
+      return reply.code(404).send({ error: 'INVOICE_NOT_FOUND' });
+    }
+    return reply.code(200).send(status);
   });
 
   app.post('/v1/imports/purchase-orders', { preHandler: [requireAuth] }, async (request, reply) => {
@@ -244,9 +399,15 @@ export async function registerReconciliationRoutes(
     return reply.code(201).send(res);
   });
 
-  app.post('/v1/invoices/reconcile', { preHandler: [requireAuth] }, async (request, reply) => {
+  app.post('/v1/invoices/reconcile', { preHandler: [requireAuth, requireEmailVerified] }, async (request, reply) => {
     const input = parseJsonBody(request.body, ReconcileInvoiceSchema);
     const session = request.session!;
+    if (deps.consumeUploadQuota) {
+      const quota = await deps.consumeUploadQuota(session.tenantId);
+      if (!quota.allowed) {
+        return reply.code(402).send({ error: quota.code });
+      }
+    }
     const payloadStr = JSON.stringify(input);
     const sha256Hex = createHash('sha256').update(payloadStr).digest('hex');
 
@@ -256,6 +417,7 @@ export async function registerReconciliationRoutes(
       input.clientId,
       {
         ...input,
+        createdBy: session.userId,
         taxMinor: input.taxMinor ?? 0,
         shippingMinor: input.shippingMinor ?? 0,
         discountMinor: input.discountMinor ?? 0,
@@ -310,7 +472,7 @@ export async function registerReconciliationRoutes(
     return reply.code(200).send(detail);
   });
 
-  app.post('/v1/invoices/:id/decision', { preHandler: [requireAuth] }, async (request, reply) => {
+  app.post('/v1/invoices/:id/decision', { preHandler: stepUpHandlers }, async (request, reply) => {
     const params = request.params as { id?: unknown };
     const invoiceId = assertUuidParam(params.id, 'id');
     const input = parseJsonBody(request.body, DecisionSchema);
@@ -337,7 +499,136 @@ export async function registerReconciliationRoutes(
       if (err instanceof OptimisticLockConflictError) {
         return reply.code(409).send({ error: 'STALE_ROW_VERSION_CONFLICT' });
       }
+      if (err instanceof ForbiddenError || (err instanceof Error && err.message === 'MAKER_CHECKER_VIOLATION')) {
+        return reply.code(403).send({ error: 'MAKER_CHECKER_VIOLATION' });
+      }
       throw err;
     }
+  });
+
+  app.get('/v1/invoices/:id/pdf', { preHandler: [requireAuth] }, async (request, reply) => {
+    const params = request.params as { id?: unknown };
+    const invoiceId = assertUuidParam(params.id, 'id');
+    const session = request.session!;
+    const info = await deps.repo.getInvoicePdfInfo(session.tenantId, session.membershipId, invoiceId);
+    if (!info) {
+      return reply.code(404).send({ error: 'PDF_NOT_FOUND' });
+    }
+    const buf = await deps.artifacts.getObject(info.objectKey);
+    reply.header('Content-Type', 'application/pdf');
+    reply.header('Content-Disposition', `inline; filename="${info.filename.replaceAll('"', '')}"`);
+    return reply.send(buf);
+  });
+
+  app.patch('/v1/invoices/:id/lines', { preHandler: [requireAuth] }, async (request, reply) => {
+    const params = request.params as { id?: unknown };
+    const invoiceId = assertUuidParam(params.id, 'id');
+    const body = parseJsonBody(
+      request.body,
+      z.object({
+        lines: z.array(
+          z.object({
+            id: z.string().uuid(),
+            quantity: z.string().min(1),
+            unitPriceMinor: z.number().int().nonnegative(),
+            lineTotalMinor: z.number().int().nonnegative(),
+            uom: z.string().trim().min(1).optional(),
+          }),
+        ).min(1),
+      }),
+    );
+    const session = request.session!;
+    const res = await deps.repo.updateInvoiceLines(
+      session.tenantId,
+      session.membershipId,
+      session.userId,
+      invoiceId,
+      body.lines.map((l) => ({
+        id: l.id,
+        quantity: l.quantity,
+        unitPriceMinor: l.unitPriceMinor,
+        lineTotalMinor: l.lineTotalMinor,
+        ...(l.uom !== undefined ? { uom: l.uom } : {}),
+      })),
+    );
+    return reply.code(200).send(res);
+  });
+
+  app.post('/v1/clients', { preHandler: [requireAuth, requireRole(['owner', 'admin'])] }, async (request, reply) => {
+    const body = parseJsonBody(
+      request.body,
+      z.object({
+        legalName: z.string().trim().min(2).max(120).optional(),
+        displayName: z.string().trim().min(2).max(120),
+        defaultCurrency: z.string().trim().length(3).default('USD'),
+      }),
+    );
+    const session = request.session!;
+    const created = await deps.repo.createClient(session.tenantId, session.membershipId, {
+      legalName: body.legalName ?? body.displayName,
+      displayName: body.displayName,
+      defaultCurrency: body.defaultCurrency ?? 'USD',
+    });
+    return reply.code(201).send(created);
+  });
+
+  app.get('/v1/policies', { preHandler: [requireAuth] }, async (request, reply) => {
+    const query = request.query as { clientId?: unknown };
+    const clientId = query.clientId ? assertUuidParam(query.clientId, 'clientId') : undefined;
+    const session = request.session!;
+    const data = await deps.repo.getPolicies(session.tenantId, session.membershipId, clientId);
+    return reply.code(200).send(data);
+  });
+
+  app.put('/v1/policies', { preHandler: [requireAuth, requireRole(['owner', 'admin'])] }, async (request, reply) => {
+    const body = parseJsonBody(
+      request.body,
+      z.object({
+        clientId: z.string().uuid().nullable().optional(),
+        priceToleranceBps: z.number().int().min(0).max(5000),
+        qtyToleranceBps: z.number().int().min(0).max(5000),
+        amountToleranceMinor: z.number().int().min(0).max(100_000),
+        allowShippingWithoutPo: z.boolean(),
+        maxShippingPctOfSubtotal: z.number().int().min(0).max(100),
+        taxRateBps: z.number().int().min(0).max(5000).nullable().optional(),
+        uomAliases: z.array(z.object({ alias: z.string().min(1), canonicalUom: z.string().min(1) })).optional(),
+      }),
+    );
+    const session = request.session!;
+    const res = await deps.repo.updatePolicies(session.tenantId, session.membershipId, {
+      priceToleranceBps: body.priceToleranceBps,
+      qtyToleranceBps: body.qtyToleranceBps,
+      amountToleranceMinor: body.amountToleranceMinor,
+      allowShippingWithoutPo: body.allowShippingWithoutPo,
+      maxShippingPctOfSubtotal: body.maxShippingPctOfSubtotal,
+      ...(body.clientId !== undefined ? { clientId: body.clientId } : {}),
+      ...(body.taxRateBps !== undefined ? { taxRateBps: body.taxRateBps } : {}),
+      ...(body.uomAliases !== undefined ? { uomAliases: body.uomAliases } : {}),
+    });
+    return reply.code(200).send(res);
+  });
+
+  app.get('/v1/team', { preHandler: [requireAuth, requireRole(['owner', 'admin'])] }, async (request, reply) => {
+    const session = request.session!;
+    const members = await deps.repo.listTeamMembers(session.tenantId, session.membershipId);
+    return reply.code(200).send({ members });
+  });
+
+  app.patch('/v1/team/:membershipId', { preHandler: [requireAuth, requireRole(['owner', 'admin'])] }, async (request, reply) => {
+    const params = request.params as { membershipId?: unknown };
+    const targetId = assertUuidParam(params.membershipId, 'membershipId');
+    const body = parseJsonBody(
+      request.body,
+      z.object({
+        role: z.enum(['owner', 'admin', 'bookkeeper', 'viewer']).optional(),
+        status: z.enum(['active', 'disabled']).optional(),
+      }),
+    );
+    const session = request.session!;
+    const res = await deps.repo.updateTeamMember(session.tenantId, session.membershipId, targetId, {
+      ...(body.role !== undefined ? { role: body.role } : {}),
+      ...(body.status !== undefined ? { status: body.status } : {}),
+    });
+    return reply.code(200).send(res);
   });
 }

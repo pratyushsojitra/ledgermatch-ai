@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "fast-check": "^5.0.1",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
   }

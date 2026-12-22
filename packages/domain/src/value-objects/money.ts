@@ -15,31 +15,58 @@ export class InvalidCurrencyError extends Error {
   }
 }
 
-const ISO_EXPONENTS: Record<string, number> = {
-  USD: 2,
-  CAD: 2,
-  GBP: 2,
-  EUR: 2,
-  AUD: 2,
-  INR: 2,
-  SGD: 2,
-  CHF: 2,
-  NZD: 2,
-  MXN: 2,
-  JPY: 0,
-  KWD: 3,
-};
+/**
+ * In-memory cache of ISO-4217 currency minor exponents loaded from the `iso_currencies` table
+ * (or registered by test fixtures). No hardcoded production currency list.
+ */
+const currencyExponentCache = new Map<string, number>();
+
+export function registerCurrencyExponents(
+  rows: ReadonlyArray<{ code: string; minorExponent: number }>,
+): void {
+  for (const row of rows) {
+    const upper = row.code.trim().toUpperCase();
+    if (/^[A-Z]{3}$/.test(upper) && row.minorExponent >= 0 && row.minorExponent <= 4) {
+      currencyExponentCache.set(upper, row.minorExponent);
+    }
+  }
+}
+
+export function clearCurrencyCache(): void {
+  currencyExponentCache.clear();
+}
+
+export function hasRegisteredCurrencies(): boolean {
+  return currencyExponentCache.size > 0;
+}
 
 export function asCurrencyCode(code: string): CurrencyCode {
   const upper = code.trim().toUpperCase();
-  if (!/^[A-Z]{3}$/.test(upper) || !(upper in ISO_EXPONENTS)) {
+  if (!/^[A-Z]{3}$/.test(upper)) {
+    throw new InvalidCurrencyError(code);
+  }
+  if (currencyExponentCache.size > 0 && !currencyExponentCache.has(upper)) {
     throw new InvalidCurrencyError(code);
   }
   return upper as CurrencyCode;
 }
 
 export function currencyExponent(code: CurrencyCode): number {
-  return ISO_EXPONENTS[code] ?? 2;
+  const exp = currencyExponentCache.get(code);
+  if (exp === undefined) {
+    throw new InvalidCurrencyError(code);
+  }
+  return exp;
+}
+
+/**
+ * Computes round(qtyMicro * unitPriceMinor / 1_000_000) using half-up integer arithmetic.
+ */
+export function multiplyMicroByMinor(qtyMicro: bigint, unitPriceMinor: bigint): bigint {
+  const product = qtyMicro * unitPriceMinor;
+  const sign = product < 0n ? -1n : 1n;
+  const absProd = product < 0n ? -product : product;
+  return sign * ((absProd + 500_000n) / 1_000_000n);
 }
 
 /**

@@ -32,6 +32,7 @@ export class OpenAiInvoiceExtractor implements AiExtractorPort {
         data: fallbackHeuristicExtract(combinedText),
         meta: {
           model: 'local-heuristic-fallback',
+          method: 'text',
           promptVersion: 'v1',
           schemaVersion: 'v1',
           inputTokens: 0,
@@ -42,14 +43,20 @@ export class OpenAiInvoiceExtractor implements AiExtractorPort {
       };
     }
 
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.config.apiKey}`,
-        'Idempotency-Key': input.idempotencyKey,
-      },
-      body: JSON.stringify({
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    let res: Response | null = null;
+    try {
+      for (let attempt = 0; attempt <= 2; attempt++) {
+        res = await fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.config.apiKey}`,
+            'Idempotency-Key': input.idempotencyKey,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
         model: this.config.model,
         temperature: 0,
         messages: [
@@ -122,11 +129,17 @@ export class OpenAiInvoiceExtractor implements AiExtractorPort {
             },
           },
         },
-      }),
-    });
+        }),
+      });
+        if (res.status !== 429 && res.status < 500) break;
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      }
+    } finally {
+      clearTimeout(timer);
+    }
 
-    if (!res.ok) {
-      throw new Error(`OPENAI_API_ERROR_${res.status}`);
+    if (!res || !res.ok) {
+      throw new Error(`OPENAI_API_ERROR_${res?.status ?? 'network'}`);
     }
 
     const json = (await res.json()) as {
@@ -148,6 +161,7 @@ export class OpenAiInvoiceExtractor implements AiExtractorPort {
       data: parsed,
       meta: {
         model: this.config.model,
+        method: 'text',
         promptVersion: 'v1',
         schemaVersion: 'v1',
         inputTokens,
@@ -158,34 +172,95 @@ export class OpenAiInvoiceExtractor implements AiExtractorPort {
     };
   }
 
-  async extractFromPageImage(): Promise<{ data: ExtractedInvoiceDto; meta: ExtractionMetadata }> {
-    throw new Error('VISION_FALLBACK_REQUIRES_OPENAI_API_KEY');
+  async extractFromPageImage(input: {
+    pageNumber: number;
+    jpegBase64: string;
+    idempotencyKey: string;
+  }): Promise<{ data: ExtractedInvoiceDto; meta: ExtractionMetadata }> {
+    if (!this.config.apiKey || this.config.apiKey === 'sk-your-key') {
+      throw new Error('VISION_FALLBACK_REQUIRES_OPENAI_API_KEY');
+    }
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.config.apiKey}`,
+        'Idempotency-Key': input.idempotencyKey,
+      },
+      body: JSON.stringify({
+        model: this.config.model,
+        temperature: 0,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: `Extract invoice JSON from page ${input.pageNumber}.` },
+              { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${input.jpegBase64}` } },
+            ],
+          },
+        ],
+      }),
+    });
+    if (!res.ok) throw new Error(`OPENAI_VISION_ERROR_${res.status}`);
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+    const raw = json.choices?.[0]?.message?.content;
+    if (!raw) throw new Error('OPENAI_EMPTY_VISION_RESPONSE');
+    const parsed = ExtractedInvoiceSchema.parse(JSON.parse(raw));
+    const inputTokens = json.usage?.prompt_tokens ?? 0;
+    const outputTokens = json.usage?.completion_tokens ?? 0;
+    return {
+      data: parsed,
+      meta: {
+        model: this.config.model,
+        method: 'vision',
+        promptVersion: 'v1',
+        schemaVersion: 'v1',
+        inputTokens,
+        outputTokens,
+        cachedTokens: 0,
+        costMicroUsd: Math.round(inputTokens * 0.1 + outputTokens * 0.5),
+      },
+    };
   }
 }
 
-function fallbackHeuristicExtract(text: string): ExtractedInvoiceDto {
-  const invMatch = /inv(?:oice)?\s*(?:#|no\.?|number)?[:\s]*([A-Z0-9-]{3,})/i.exec(text);
-  const poMatch = /(?:po|purchase order)\s*(?:#|no\.?)?[:\s]*([A-Z0-9-]{3,})/i.exec(text);
-  const totalMatch = /(?:total|amount due)[:\s]*\$?\s*([\d,]+\.\d{2})/i.exec(text);
+function parseMoneyStringMinor(raw: string): number | null {
+  const clean = raw.replace(/,/g, '').trim();
+  const m = /^(\d+)\.(\d{2})$/.exec(clean);
+  if (!m) return null;
+  return Number(BigInt(m[1]!) * 100n + BigInt(m[2]!));
+}
 
-  const totalMinor = totalMatch?.[1]
-    ? Math.round(Number(totalMatch[1].replace(/,/g, '')) * 100)
-    : 0;
+function fallbackHeuristicExtract(text: string): ExtractedInvoiceDto {
+  const vendorMatch = /vendor:\s*([A-Za-z0-9 .&-]+?)(?=\s+(?:Date|PO|Total|Invoice|INV)\b|$|\n)/i.exec(text);
+  const invMatch = /inv(?:oice)?\s*(?:#|no\.?|number)?[:\s]*([A-Z0-9-]{3,})/i.exec(text);
+  const poMatch = /\b(PO-[A-Z0-9-]+)\b|(?:po|purchase order)\s*(?:#|no\.?)?[:\s]+([A-Z0-9-]{3,})/i.exec(text);
+  const totalMatch = /(?:total|amount due)[:\s]*\$?\s*([\d,]+\.\d{2})/i.exec(text);
+  const currMatch = /\b(USD|EUR|GBP|CAD|INR|AUD)\b/.exec(text);
+  const dateMatch = /\b(\d{4}-\d{2}-\d{2})\b/.exec(text);
+
+  const totalMinor = totalMatch?.[1] ? parseMoneyStringMinor(totalMatch[1]) : null;
+  const poRef = poMatch?.[1] ?? poMatch?.[2] ?? null;
 
   return {
     documentType: 'invoice',
-    vendorName: 'Uploaded PDF Vendor',
-    invoiceNumber: invMatch?.[1] ?? `PDF-${Date.now().toString().slice(-6)}`,
-    invoiceDate: new Date().toISOString().slice(0, 10),
+    vendorName: vendorMatch?.[1]?.trim() ?? null,
+    invoiceNumber: invMatch?.[1] ?? null,
+    invoiceDate: dateMatch?.[1] ?? null,
     dueDate: null,
-    currency: 'USD',
+    currency: currMatch?.[1] ?? null,
     subtotalMinor: totalMinor,
-    taxMinor: 0,
+    taxMinor: null,
     totalMinor,
-    poReferences: poMatch?.[1] ? [poMatch[1]] : [],
-    lineItems: [
+    poReferences: poRef ? [poRef] : [],
+    lineItems: totalMinor !== null ? [
       {
-        description: 'Extracted PDF Line Item (Configure OPENAI_API_KEY for full line parsing)',
+        description: 'Extracted PDF Line Item',
         itemCode: null,
         quantity: '1',
         uom: 'each',
@@ -194,6 +269,6 @@ function fallbackHeuristicExtract(text: string): ExtractedInvoiceDto {
         page: 1,
         bbox: null,
       },
-    ],
+    ] : [],
   };
 }

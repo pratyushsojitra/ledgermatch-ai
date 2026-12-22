@@ -10,6 +10,7 @@ export class PostgresIntegrationsRepository {
     try {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      await client.query(`SELECT set_config('app.actor_scope', 'system', true)`);
       await client.query(`SELECT set_config('app.current_membership_id', $1, true)`, [membershipId]);
       const res = await client.query(
         `SELECT realm_id, connection_status, access_expires_at, last_refresh_at
@@ -91,6 +92,26 @@ export class PostgresIntegrationsRepository {
     }
   }
 
+  async disconnectQboConnection(tenantId: string, membershipId: string, clientId: string) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      await client.query(`SELECT set_config('app.current_membership_id', $1, true)`, [membershipId]);
+      await client.query(
+        `UPDATE qbo_connections SET connection_status = 'revoked', updated_at = now()
+         WHERE tenant_id = $1 AND client_id = $2`,
+        [tenantId, clientId],
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   /**
    * Queues an idempotent QBO bill sync record (request_id <= 50 chars per Intuit spec).
    * Only approved invoices can be synced.
@@ -106,6 +127,7 @@ export class PostgresIntegrationsRepository {
     try {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      await client.query(`SELECT set_config('app.actor_scope', 'system', true)`);
       await client.query(`SELECT set_config('app.current_membership_id', $1, true)`, [membershipId]);
 
       const invRes = await client.query(
@@ -142,6 +164,15 @@ export class PostgresIntegrationsRepository {
         [syncId, tenantId, inv.client_id, invoiceId, requestId],
       );
 
+      await client.query(
+        `INSERT INTO jobs (tenant_id, kind, payload, priority)
+         VALUES ($1, 'qbo_sync', $2::jsonb, 50)`,
+        [
+          tenantId,
+          JSON.stringify({ tenantId, clientId: inv.client_id, invoiceId, syncRecordId: syncId, requestId }),
+        ],
+      );
+
       const auditHash = createHash('sha256').update(`${invoiceId}|qbo_sync|${requestId}`).digest();
       await client.query(
         `INSERT INTO reconciliation_audit_logs
@@ -169,10 +200,7 @@ export class PostgresIntegrationsRepository {
     headers: Record<string, unknown>;
   }) {
     await this.pool.query(
-      `INSERT INTO webhook_inbox
-         (provider, provider_event_id, event_type, source, raw_body, headers, signature_verified, process_status)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, true, 'received')
-       ON CONFLICT (provider, provider_event_id) DO NOTHING`,
+      `SELECT api_record_verified_webhook($1, $2, $3, $4, $5, $6::jsonb)`,
       [
         input.provider,
         input.providerEventId,
@@ -184,24 +212,221 @@ export class PostgresIntegrationsRepository {
     );
   }
 
-  async getBillingStatus(tenantId: string) {
+  async getBillingUsage(tenantId: string) {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
-      const subRes = await client.query(
-        `SELECT plan_code, subscription_status, current_period_end
+      await client.query(`SELECT set_config('app.actor_scope', 'system', true)`);
+
+      const tenantRes = await client.query<{
+        plan_code: string;
+        pilot_docs_used: number;
+        pilot_docs_limit: number;
+        trial_ends_at: string;
+        monthly_extractions_used: number;
+        monthly_extraction_limit: number;
+      }>(
+        `SELECT plan_code, pilot_docs_used, pilot_docs_limit, trial_ends_at::text,
+                monthly_extractions_used, monthly_extraction_limit
+         FROM tenants WHERE id = $1`,
+        [tenantId],
+      );
+      const t = tenantRes.rows[0];
+      if (!t) throw new Error('TENANT_NOT_FOUND');
+
+      const subRes = await client.query<{
+        provider_customer_id: string;
+        provider_subscription_id: string;
+        plan_code: string;
+        subscription_status: string;
+        current_period_end: string | null;
+        cancel_at_period_end: boolean;
+        grace_period_ends_at: string | null;
+      }>(
+        `SELECT provider_customer_id, provider_subscription_id, plan_code, subscription_status,
+                current_period_end::text, cancel_at_period_end, grace_period_ends_at::text
          FROM billing_subscriptions WHERE tenant_id = $1 ORDER BY updated_at DESC LIMIT 1`,
         [tenantId],
       );
-      await client.query('COMMIT');
-      return (
-        (subRes.rows[0] as Record<string, unknown> | undefined) ?? {
-          plan_code: 'pilot',
-          subscription_status: 'trialing',
-          current_period_end: null,
-        }
+
+      const entRes = await client.query<{
+        docs_per_month: number;
+        max_clients: number;
+        max_users: number;
+        extractions_per_month: number;
+      }>(
+        `SELECT docs_per_month, max_clients, max_users, extractions_per_month
+         FROM plan_entitlements WHERE plan_code = $1`,
+        [t.plan_code],
       );
+
+      const countsRes = await client.query<{ docs_month: string; clients_cnt: string; users_cnt: string }>(
+        `SELECT
+           (SELECT count(*)::text FROM documents WHERE tenant_id = $1 AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC')) AS docs_month,
+           (SELECT count(*)::text FROM clients WHERE tenant_id = $1 AND archived_at IS NULL) AS clients_cnt,
+           (SELECT count(*)::text FROM tenant_memberships WHERE tenant_id = $1 AND status = 'active') AS users_cnt`,
+        [tenantId],
+      );
+      await client.query('COMMIT');
+
+      const sub = subRes.rows[0] ?? null;
+      const ent = entRes.rows[0] ?? {
+        docs_per_month: t.pilot_docs_limit,
+        max_clients: 2,
+        max_users: 3,
+        extractions_per_month: t.monthly_extraction_limit,
+      };
+      const counts = countsRes.rows[0] ?? { docs_month: '0', clients_cnt: '0', users_cnt: '0' };
+
+      return {
+        plan_code: t.plan_code,
+        subscription_status: sub?.subscription_status ?? (t.plan_code === 'pilot' ? 'trialing' : 'inactive'),
+        current_period_end: sub?.current_period_end ?? null,
+        cancel_at_period_end: sub?.cancel_at_period_end ?? false,
+        grace_period_ends_at: sub?.grace_period_ends_at ?? null,
+        pilot_docs_used: t.pilot_docs_used,
+        pilot_docs_limit: t.pilot_docs_limit,
+        trial_ends_at: t.trial_ends_at,
+        entitlements: ent,
+        usage: {
+          docs_this_month: Number(counts.docs_month),
+          clients: Number(counts.clients_cnt),
+          users: Number(counts.users_cnt),
+          extractions_this_month: t.monthly_extractions_used,
+        },
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async getBillingStatus(tenantId: string) {
+    return this.getBillingUsage(tenantId);
+  }
+
+  async getDodoCustomerId(tenantId: string): Promise<string | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      await client.query(`SELECT set_config('app.actor_scope', 'system', true)`);
+      const res = await client.query<{ provider_customer_id: string }>(
+        `SELECT provider_customer_id FROM billing_subscriptions WHERE tenant_id = $1 ORDER BY updated_at DESC LIMIT 1`,
+        [tenantId],
+      );
+      await client.query('COMMIT');
+      return res.rows[0]?.provider_customer_id ?? null;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async consumeUploadQuota(
+    tenantId: string,
+  ): Promise<{ allowed: true } | { allowed: false; code: 'PILOT_LIMIT_REACHED' | 'TRIAL_EXPIRED' | 'SUBSCRIPTION_INACTIVE' | 'PLAN_DOC_LIMIT_REACHED' }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      await client.query(`SELECT set_config('app.actor_scope', 'system', true)`);
+
+      const tRes = await client.query<{
+        plan_code: string;
+        pilot_docs_used: number;
+        pilot_docs_limit: number;
+        trial_expired: boolean;
+      }>(
+        `SELECT plan_code, pilot_docs_used, pilot_docs_limit, (trial_ends_at <= now()) AS trial_expired
+         FROM tenants WHERE id = $1 FOR UPDATE`,
+        [tenantId],
+      );
+      const t = tRes.rows[0];
+      if (!t) {
+        await client.query('ROLLBACK');
+        return { allowed: false, code: 'SUBSCRIPTION_INACTIVE' };
+      }
+
+      if (t.plan_code === 'pilot') {
+        if (t.trial_expired) {
+          await client.query('ROLLBACK');
+          return { allowed: false, code: 'TRIAL_EXPIRED' };
+        }
+        const upd = await client.query(
+          `UPDATE tenants SET pilot_docs_used = pilot_docs_used + 1, updated_at = now()
+           WHERE id = $1 AND pilot_docs_used < pilot_docs_limit
+           RETURNING pilot_docs_used`,
+          [tenantId],
+        );
+        if (upd.rowCount === 0) {
+          await client.query('ROLLBACK');
+          return { allowed: false, code: 'PILOT_LIMIT_REACHED' };
+        }
+        await client.query('COMMIT');
+        return { allowed: true };
+      }
+
+      const subRes = await client.query<{ subscription_status: string; in_grace: boolean }>(
+        `SELECT subscription_status,
+                (grace_period_ends_at IS NOT NULL AND grace_period_ends_at > now()) AS in_grace
+         FROM billing_subscriptions WHERE tenant_id = $1 ORDER BY updated_at DESC LIMIT 1`,
+        [tenantId],
+      );
+      const sub = subRes.rows[0];
+      const subActive =
+        sub &&
+        (sub.subscription_status === 'active' ||
+          sub.subscription_status === 'trialing' ||
+          (sub.subscription_status === 'past_due' && sub.in_grace));
+      if (!subActive) {
+        await client.query('ROLLBACK');
+        return { allowed: false, code: 'SUBSCRIPTION_INACTIVE' };
+      }
+
+      const entRes = await client.query<{ docs_per_month: number }>(
+        `SELECT docs_per_month FROM plan_entitlements WHERE plan_code = $1`,
+        [t.plan_code],
+      );
+      const limit = entRes.rows[0]?.docs_per_month ?? 100;
+      const cntRes = await client.query<{ cnt: string }>(
+        `SELECT count(*)::text AS cnt FROM documents WHERE tenant_id = $1 AND created_at >= date_trunc('month', now() AT TIME ZONE 'UTC')`,
+        [tenantId],
+      );
+      if (Number(cntRes.rows[0]?.cnt ?? '0') >= limit) {
+        await client.query('ROLLBACK');
+        return { allowed: false, code: 'PLAN_DOC_LIMIT_REACHED' };
+      }
+
+      await client.query('COMMIT');
+      return { allowed: true };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async createPendingDodoCheckout(tenantId: string, planCode: string, checkoutSessionId: string) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [tenantId]);
+      await client.query(
+        `INSERT INTO billing_subscriptions
+           (tenant_id, provider, plan_code, subscription_status, dodo_checkout_session_id)
+         VALUES ($1, 'dodo', $2, 'pending', $3)
+         ON CONFLICT (dodo_checkout_session_id) WHERE dodo_checkout_session_id IS NOT NULL
+         DO UPDATE SET plan_code = EXCLUDED.plan_code, updated_at = now()`,
+        [tenantId, planCode, checkoutSessionId],
+      );
+      await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
       throw err;

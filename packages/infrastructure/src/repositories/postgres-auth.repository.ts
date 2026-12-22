@@ -19,8 +19,9 @@ export class PostgresAuthRepository implements AuthRepositoryPort {
 
   async findMemberByEmail(email: string): Promise<AuthMemberRecord | null> {
     const res = await this.pool.query(
-      `SELECT id, tenant_id, user_id, email, full_name, password_hash, role, status
-       FROM tenant_memberships WHERE email = $1 LIMIT 1`,
+      `SELECT id, tenant_id, user_id, email, full_name, password_hash, role, status,
+              failed_login_attempts, locked_until::text
+       FROM auth_find_member_by_email($1)`,
       [email.toLowerCase()],
     );
     const row = res.rows[0] as
@@ -33,6 +34,8 @@ export class PostgresAuthRepository implements AuthRepositoryPort {
           password_hash: string | null;
           role: string;
           status: string;
+          failed_login_attempts: number;
+          locked_until: string | null;
         }
       | undefined;
 
@@ -46,7 +49,13 @@ export class PostgresAuthRepository implements AuthRepositoryPort {
       passwordHash: row.password_hash,
       role: row.role,
       status: row.status,
+      failedLoginAttempts: Number(row.failed_login_attempts ?? 0),
+      lockedUntil: row.locked_until,
     };
+  }
+
+  async updatePasswordHash(membershipId: string, passwordHash: string): Promise<void> {
+    await this.pool.query(`SELECT auth_update_password_hash($1, $2)`, [membershipId, passwordHash]);
   }
 
   async createTenantWorkspace(input: {
@@ -59,11 +68,11 @@ export class PostgresAuthRepository implements AuthRepositoryPort {
     try {
       await client.query('BEGIN');
 
-      const existing = await client.query(
-        'SELECT id FROM tenant_memberships WHERE email = $1 LIMIT 1',
+      const existing = await client.query<{ exists: boolean }>(
+        'SELECT auth_email_exists($1) AS exists',
         [input.email.toLowerCase()],
       );
-      if (existing.rowCount && existing.rowCount > 0) {
+      if (existing.rows[0]?.exists) {
         await client.query('ROLLBACK');
         throw new EmailAlreadyExistsError();
       }

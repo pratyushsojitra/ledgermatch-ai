@@ -7,6 +7,8 @@ export interface AuthMemberRecord {
   readonly passwordHash: string | null;
   readonly role: string;
   readonly status: string;
+  readonly failedLoginAttempts?: number;
+  readonly lockedUntil?: string | null;
 }
 
 export interface CreatedWorkspaceResult {
@@ -51,4 +53,5 @@ export interface AuthRepositoryPort {
     passwordHash: string;
   }): Promise<CreatedWorkspaceResult>;
   getWorkspaceContext(tenantId: string, membershipId: string): Promise<WorkspaceContextResult>;
+  updatePasswordHash(membershipId: string, passwordHash: string): Promise<void>;
 }

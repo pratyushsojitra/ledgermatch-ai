@@ -9,6 +9,26 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ledgermatch
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://ledgermatch_app:change_me_in_prod@localhost:5432/ledgermatch
+      MIGRATION_DATABASE_URL: postgres://postgres:postgres@localhost:5432/ledgermatch
+      JWT_SECRET: ci_test_secret_at_least_32_characters_long
+      TOKEN_ENCRYPTION_KEY_BASE64: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      AI_PROVIDER: mock
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -17,6 +37,10 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
+      - run: pnpm db:setup
+      - run: pnpm db:verify-rls
+      - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
-      - run: pnpm --filter @ledgermatch/web build
+      - run: pnpm test:integration
+      - run: pnpm eval:smoke

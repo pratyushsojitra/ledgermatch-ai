@@ -2,8 +2,8 @@ services:
   - type: web
     name: ledgermatch-api
     runtime: node
-    plan: free
-    buildCommand: corepack enable && pnpm install && pnpm --filter @ledgermatch/domain --filter @ledgermatch/config --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/api build
+    plan: starter
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/config --filter @ledgermatch/domain --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/api build
     startCommand: node apps/api/dist/server.js
     healthCheckPath: /health
     envVars:
@@ -13,13 +13,81 @@ services:
         value: 4000
       - key: DATABASE_URL
         sync: false
+      - key: MIGRATION_DATABASE_URL
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: WEB_ORIGIN
         sync: false
+      - key: TRUST_PROXY
+        value: "1"
       - key: TOKEN_ENCRYPTION_KEY_BASE64
         sync: false
+      - key: TOKEN_ENCRYPTION_KEY_VERSION
+        value: v1
+      - key: ARTIFACT_STORE
+        value: r2
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: AI_PROVIDER
+        value: openai
       - key: OPENAI_API_KEY
         sync: false
       - key: OPENAI_EXTRACTION_MODEL
-        value: gpt-6-luna
+        sync: false
+      - key: QBO_CLIENT_ID
+        sync: false
+      - key: QBO_CLIENT_SECRET
+        sync: false
+      - key: QBO_REDIRECT_URI
+        sync: false
+      - key: QBO_WEBHOOK_VERIFIER_TOKEN
+        sync: false
+      - key: MAILTRAP_WEBHOOK_SECRET
+        sync: false
+      - key: DODO_WEBHOOK_SECRET
+        sync: false
+
+  - type: worker
+    name: ledgermatch-worker
+    runtime: node
+    plan: starter
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/config --filter @ledgermatch/domain --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/worker build
+    startCommand: node apps/worker/dist/worker.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY_BASE64
+        sync: false
+      - key: ARTIFACT_STORE
+        value: r2
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: AI_PROVIDER
+        value: openai
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_EXTRACTION_MODEL
+        sync: false
+      - key: WORKER_CONCURRENCY
+        value: "1"
+      - key: WORKER_MAX_RSS_MB
+        value: "1536"
+      - key: RETENTION_DAYS
+        value: "90"

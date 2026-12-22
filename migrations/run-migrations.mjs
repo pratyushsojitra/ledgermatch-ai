@@ -30,22 +30,86 @@ async function ensureDatabaseExists(targetUrl) {
   await adminClient.end();
 }
 
+async function ensureRolesExist(client) {
+  const isProd = process.env.NODE_ENV === 'production';
+  const appPw = process.env.LEDGERMATCH_APP_PASSWORD || (isProd ? '' : 'ledgermatch_dev_pw');
+  const whPw = process.env.LEDGERMATCH_WEBHOOK_PASSWORD || (isProd ? '' : 'ledgermatch_dev_pw');
+  if (!appPw || !whPw) {
+    throw new Error('LEDGERMATCH_APP_PASSWORD and LEDGERMATCH_WEBHOOK_PASSWORD are required in production');
+  }
+  const esc = (s) => s.replaceAll("'", "''");
+  await client.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ledgermatch_app') THEN
+        CREATE ROLE ledgermatch_app WITH LOGIN PASSWORD '${esc(appPw)}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+      END IF;
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ledgermatch_webhook_ingest') THEN
+        CREATE ROLE ledgermatch_webhook_ingest WITH LOGIN PASSWORD '${esc(whPw)}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+      END IF;
+    END $$;
+  `);
+}
+
+async function verifyRls() {
+  const client = new pg.Client({ connectionString: dbUrl });
+  await client.connect();
+  try {
+    const sql = readFileSync(join(__dirname, '004_verify_rls.sql'), 'utf8');
+    await client.query(sql);
+    console.log('RLS verification passed.');
+  } finally {
+    await client.end();
+  }
+}
+
 async function main() {
+  if (process.argv.includes('--verify-rls')) {
+    await verifyRls();
+    return;
+  }
+
   await ensureDatabaseExists(dbUrl);
 
   const client = new pg.Client({ connectionString: dbUrl });
   await client.connect();
-  const files = readdirSync(__dirname)
-    .filter((f) => f.endsWith('.sql') && !f.startsWith('004_verify'))
-    .sort();
+  try {
+    await ensureRolesExist(client);
 
-  for (const file of files) {
-    console.log(`Applying ${file}...`);
-    const sql = readFileSync(join(__dirname, file), 'utf8');
-    await client.query(sql);
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        filename text PRIMARY KEY,
+        applied_at timestamptz NOT NULL DEFAULT now()
+      )
+    `);
+
+    const appliedRes = await client.query('SELECT filename FROM schema_migrations');
+    const applied = new Set(appliedRes.rows.map((r) => r.filename));
+
+    const files = readdirSync(__dirname)
+      .filter((f) => f.endsWith('.sql') && !f.startsWith('004_verify'))
+      .sort();
+
+    for (const file of files) {
+      if (applied.has(file)) {
+        continue;
+      }
+      console.log(`Applying ${file}...`);
+      const sql = readFileSync(join(__dirname, file), 'utf8');
+      await client.query('BEGIN');
+      try {
+        await client.query(sql);
+        await client.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [file]);
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
+    }
+    console.log('All migrations applied successfully.');
+  } finally {
+    await client.end();
   }
-  console.log('All migrations applied successfully.');
-  await client.end();
 }
 
 main().catch((err) => {

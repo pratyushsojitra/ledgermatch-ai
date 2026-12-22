@@ -1,31 +1,51 @@
-# LedgerMatch (Node.js + TypeScript Clean Architecture)
+# LedgerMatch AI
 
-AI-assisted AP Invoice & Purchase Order (PO) 3-Way Reconciliation with a Human-in-the-Loop (HITL) Exception Queue.
+Deterministic 3-way AP invoice reconciliation (Invoice vs PO vs Receipt) with human-in-the-loop exception handling and QuickBooks Online sync.
 
-## What Was Verified & Hardened Beyond the Blueprint
-1. **Webhook Inbox RLS Fix (`002_rls_and_triggers.sql`):** Added a restricted `ledgermatch_webhook_ingest` role so verified inbound webhooks can be persisted *before* `tenant_id` is resolved, without weakening `ledgermatch_app` tenant isolation.
-2. **Per-User Client-Scope `RESTRICTIVE` RLS:** Added `client_scope_restrictive_*` policies using `app.current_membership_id` + `member_client_access` (with `owner`/`admin` and `app.actor_scope = 'system'` branches) so a bookkeeper assigned to Client A cannot access Client B inside the same firm.
-3. **Missing Tables & Constraints Added (`001_schema.sql`, `003_seed_currencies.sql`):**
-   - `iso_currencies` reference table + FKs (never hardcode 2 decimals).
-   - `import_jobs` (for PO/GRN CSV imports).
-   - `extraction_runs` & `document_pages` (for reversible T&C page skipping and token/cost metering).
-   - `qbo_sync_records.request_id` constrained to `varchar(50)` (Intuit `requestid` limit).
-   - `set_updated_at()` and `prevent_append_only_mutation()` triggers.
-4. **Automated RLS Verification (`004_verify_rls.sql`):** Rolled-back test transaction proving fail-closed behavior, tenant isolation, client-scope isolation, and append-only audit protection.
+## Prerequisites (No Docker, No Redis)
+- Node.js 22+ (Active LTS)
+- `pnpm` 10+
+- Native PostgreSQL 16 on `localhost:5432`
 
-## Quick Start (8GB RAM Laptop)
-```bash
-# 1. Start Postgres 16 (512MB) + Redis 7 (128MB) with auto-applied migrations
-docker compose -f infra/docker-compose.yml up -d
-
-# 2. Install dependencies
+## Local Setup (Windows PowerShell / Linux)
+```powershell
+cp .env.example .env
+# Set MIGRATION_DATABASE_URL and DATABASE_URL in .env
 pnpm install
-
-# 3. Verify TypeScript & Run Domain/Security/Eval Tests
+pnpm db:setup
+pnpm db:verify-rls
+pnpm build
 pnpm typecheck
 pnpm test
-
-# 4. Run API & Worker
-pnpm dev:api
-pnpm dev:worker
+pnpm eval:smoke
 ```
+
+Start services in separate terminals:
+- API: `pnpm dev:api`
+- Postgres Worker: `pnpm dev:worker`
+- Web Dashboard: `pnpm dev:web`
+
+## Evaluation Gate (CI)
+`evals/src/eval.test.ts` runs 30 synthetic fixtures (text PDFs, scanned low-text pages, shipping/discount, credit notes, multi-PO, and prompt-injection attempts). CI fails if extraction grounding accuracy or match-decision accuracy drops below **95%**.
+
+## Render Deployment (`render.yaml`)
+- Uses native Postgres + **two** Render services (`ledgermatch-api` web service + `ledgermatch-worker` background worker) with **no Redis**.
+- Both services use `plan: starter` (non-sleeping tier) so the background Postgres worker and webhook consumers stay online continuously.
+
+## Environment Variables
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `DATABASE_URL` | Yes | Runtime Postgres URL (`ledgermatch_app` role, no `BYPASSRLS`) |
+| `MIGRATION_DATABASE_URL` | Migrations | Privileged Postgres URL for `pnpm db:setup` / `db:reset` |
+| `JWT_SECRET` | Yes | 32+ char secret for session/state HMAC (fail-fast in prod) |
+| `TOKEN_ENCRYPTION_KEY_BASE64` | Yes | 32-byte base64 AES-256-GCM key for QBO tokens |
+| `ARTIFACT_STORE` | Yes | `local` (dev) or `r2` (prod S3-compatible) |
+| `AI_PROVIDER` | Yes | `mock`, `gemini`, or `openai` |
+| `OPENAI_EXTRACTION_MODEL` / `GEMINI_EXTRACTION_MODEL` | When AI enabled | Explicit model ID (validated via `pnpm check:ai`) |
+| `AI_ALLOW_FREE_TIER_IN_PROD` | No | `false` by default; financial data requires paid/ZDR tier |
+| `QBO_CLIENT_ID` / `QBO_CLIENT_SECRET` | QBO | QuickBooks Online OAuth credentials |
+| `DODO_WEBHOOK_SECRET` / `MAILTRAP_WEBHOOK_SECRET` | Webhooks | Webhook HMAC verification secrets |
+| `WORKER_CONCURRENCY` / `RETENTION_DAYS` | Worker | Job concurrency (default `1`) and retention window (`90` days) |
+
+See [docs/SECURITY.md](./docs/SECURITY.md) for AI data-handling and security controls.
