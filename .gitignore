@@ -7,6 +7,7 @@ dist/
 coverage/
 build/
 .turbo/
+.vercel/
 .env.*.local
 .data/
 playwright-report/

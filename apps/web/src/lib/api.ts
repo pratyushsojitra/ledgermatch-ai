@@ -1,4 +1,8 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+const rawApiUrl = (process.env.NEXT_PUBLIC_API_URL ?? '').trim();
+export const API_URL =
+  rawApiUrl === 'same-origin'
+    ? ''
+    : rawApiUrl || (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:4000');
 
 const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
