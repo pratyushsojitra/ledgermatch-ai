@@ -5,10 +5,12 @@ services:
     name: ledgermatch-demo-api
     runtime: node
     plan: free
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/config --filter @ledgermatch/domain --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/api --filter @ledgermatch/worker build
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/config --filter @ledgermatch/domain --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/api --filter @ledgermatch/worker build
     startCommand: pnpm start:free
     healthCheckPath: /health
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: NODE_ENV
         value: production
       - key: PORT

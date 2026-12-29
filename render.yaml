@@ -9,10 +9,12 @@ services:
     name: ledgermatch-web
     runtime: node
     plan: starter
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/web build
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/web build
     startCommand: pnpm --filter @ledgermatch/web exec next start -H 0.0.0.0 -p "${PORT:-3000}"
     healthCheckPath: /api/health
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: NODE_ENV
         value: production
       # Same-origin rewrite avoids cross-origin __Host- cookie restrictions on .onrender.com
@@ -32,10 +34,12 @@ services:
     name: ledgermatch-api
     runtime: node
     plan: starter
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/config --filter @ledgermatch/domain --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/api build
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/config --filter @ledgermatch/domain --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/api build
     startCommand: node apps/api/dist/server.js
     healthCheckPath: /health
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: NODE_ENV
         value: production
       - key: PORT
@@ -116,9 +120,11 @@ services:
     name: ledgermatch-worker
     runtime: node
     plan: starter
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/config --filter @ledgermatch/domain --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/worker build
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/config --filter @ledgermatch/domain --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/worker build
     startCommand: node apps/worker/dist/worker.js
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: NODE_ENV
         value: production
       # Non-superuser ledgermatch_app role connection string (required for fail-closed RLS)
