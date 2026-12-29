@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import type pg from 'pg';
 import { loadConfig } from '@ledgermatch/config';
 import { processQboSyncJob } from './qbo-sync.js';
@@ -13,6 +13,7 @@ import {
 import {
   asCurrencyCode,
   computeCanonicalFingerprint,
+  currencyExponent,
   DEFAULT_MVP_POLICY,
   evaluateThreeWayMatch,
   hasRegisteredCurrencies,
@@ -26,6 +27,8 @@ import {
 import {
   createArtifactStore,
   createPgPool,
+  detectInjectionInDto,
+  detectPromptInjection,
   extractAndClassifyPdfInWorker,
   GeminiInvoiceExtractor,
   OpenAiInvoiceExtractor,
@@ -456,6 +459,54 @@ export async function processReconcileJob(job: ClaimedJob, deps: WorkerDeps): Pr
   }
 
   const keptPages = parsedPdf.pages.filter((p) => !p.skipped);
+  const allKeptText = keptPages.map((p) => p.text).join('\n');
+  const preExtractionInj = detectPromptInjection(allKeptText);
+  if (preExtractionInj.detected) {
+    // Fail closed BEFORE invoking the LLM: quarantine document, record critical exception, refund quota
+    await withWorkerTenant(deps.pool, tenantId, async (tx) => {
+      const refunded = await tx.query(
+        `UPDATE extraction_quota_ledger SET status = 'refunded' WHERE invoice_id = $1 AND status = 'reserved' RETURNING invoice_id`,
+        [payload.invoiceId],
+      );
+      if (refunded.rows.length > 0) {
+        await tx.query(
+          `UPDATE tenants SET monthly_extractions_used = GREATEST(0, monthly_extractions_used - 1) WHERE id = $1`,
+          [tenantId],
+        );
+      }
+      const quarantineReason = `PROMPT_INJECTION_DETECTED:${preExtractionInj.matchedPatterns.join(',')}`;
+      await tx.query(
+        `UPDATE documents SET ingestion_state = 'quarantined', quarantine_reason = $2 WHERE id = $1 AND tenant_id = $3`,
+        [payload.documentId, quarantineReason, tenantId],
+      );
+      await tx.query(
+        `UPDATE reconciliation_exceptions
+         SET status = 'resolved', resolution_code = 'SUPERSEDED', resolved_at = now(), row_version = row_version + 1
+         WHERE tenant_id = $1 AND invoice_id = $2 AND status IN ('open', 'assigned', 'in_review')`,
+        [tenantId, payload.invoiceId],
+      );
+      await tx.query(
+        `UPDATE invoices SET status = 'needs_review', match_status = 'exception', updated_at = now() WHERE id = $1 AND tenant_id = $2`,
+        [payload.invoiceId, tenantId],
+      );
+      await recordException(tx, tenantId, preCheck.clientId, payload.invoiceId, 'PROMPT_INJECTION_DETECTED', 'critical', {
+        stage: 'pre_llm_text_scan',
+        matchedPatterns: preExtractionInj.matchedPatterns,
+      });
+      await appendSystemAudit(
+        tx,
+        tenantId,
+        preCheck.clientId,
+        payload.invoiceId,
+        'system:worker',
+        'prompt_injection_detected',
+        { status: preCheck.prevStatus },
+        { status: 'needs_review', quarantined: true, matchedPatterns: preExtractionInj.matchedPatterns },
+      );
+    });
+    return;
+  }
+
   const textPages = keptPages.filter((p) => !p.requiresVision);
   const visionPages = keptPages.filter((p) => p.requiresVision);
   const combinedText = textPages.map((p) => p.text).join('\n');
@@ -523,16 +574,39 @@ export async function processReconcileJob(job: ClaimedJob, deps: WorkerDeps): Pr
       ],
     );
 
-    const completeness = validateExtractionCompleteness(data);
-    if (!completeness.complete) {
+    // Resolve any prior open exceptions from an earlier attempt (e.g. waiting_for_receipt -> re-run)
+    await tx.query(
+      `UPDATE reconciliation_exceptions
+       SET status = 'resolved', resolution_code = 'SUPERSEDED_BY_RERUN', resolved_at = now(), row_version = row_version + 1
+       WHERE tenant_id = $1 AND invoice_id = $2 AND status IN ('open', 'assigned', 'in_review')`,
+      [tenantId, payload.invoiceId],
+    );
+
+    const dtoInjection = detectInjectionInDto(data);
+    if (dtoInjection.detected) {
+      const quarantineReason = `PROMPT_INJECTION_DETECTED:${dtoInjection.matchedPatterns.join(',')}`;
       await tx.query(
-        `UPDATE invoices SET status = 'needs_review', match_status = 'exception', updated_at = now() WHERE id = $1`,
-        [payload.invoiceId],
+        `UPDATE documents SET ingestion_state = 'quarantined', quarantine_reason = $2 WHERE id = $1 AND tenant_id = $3`,
+        [payload.documentId, quarantineReason, tenantId],
       );
-      await recordException(tx, tenantId, preCheck.clientId, payload.invoiceId, 'EXTRACTION_INCOMPLETE', 'high', {
-        missingFields: completeness.missingFields,
+      await tx.query(
+        `UPDATE invoices SET status = 'needs_review', match_status = 'exception', updated_at = now() WHERE id = $1 AND tenant_id = $2`,
+        [payload.invoiceId, tenantId],
+      );
+      await recordException(tx, tenantId, preCheck.clientId, payload.invoiceId, 'PROMPT_INJECTION_DETECTED', 'critical', {
+        stage: 'post_extraction_dto_scan',
+        matchedPatterns: dtoInjection.matchedPatterns,
       });
-      await appendSystemAudit(tx, tenantId, preCheck.clientId, payload.invoiceId, 'system:worker', 'extraction_incomplete', { status: 'extracting' }, { status: 'needs_review', missingFields: completeness.missingFields });
+      await appendSystemAudit(
+        tx,
+        tenantId,
+        preCheck.clientId,
+        payload.invoiceId,
+        'system:worker',
+        'prompt_injection_detected',
+        { status: 'extracting' },
+        { status: 'needs_review', quarantined: true, matchedPatterns: dtoInjection.matchedPatterns },
+      );
       return;
     }
 
@@ -544,16 +618,51 @@ export async function processReconcileJob(job: ClaimedJob, deps: WorkerDeps): Pr
           : null;
 
     if (groundingSource !== null) {
-      const grounding = verifyExtractionGrounding(data, groundingSource);
+      let exp = 2;
+      if (data.currency) {
+        try {
+          exp = currencyExponent(asCurrencyCode(data.currency));
+        } catch {
+          exp = 2;
+        }
+      }
+      const grounding = verifyExtractionGrounding(data, groundingSource, exp);
+      if (grounding.injectionDetected) {
+        const quarantineReason = `PROMPT_INJECTION_DETECTED:${(grounding.matchedInjectionPatterns ?? []).join(',')}`;
+        await tx.query(
+          `UPDATE documents SET ingestion_state = 'quarantined', quarantine_reason = $2 WHERE id = $1 AND tenant_id = $3`,
+          [payload.documentId, quarantineReason, tenantId],
+        );
+        await tx.query(
+          `UPDATE invoices SET status = 'needs_review', match_status = 'exception', updated_at = now() WHERE id = $1 AND tenant_id = $2`,
+          [payload.invoiceId, tenantId],
+        );
+        await recordException(tx, tenantId, preCheck.clientId, payload.invoiceId, 'PROMPT_INJECTION_DETECTED', 'critical', grounding);
+        await appendSystemAudit(tx, tenantId, preCheck.clientId, payload.invoiceId, 'system:worker', 'prompt_injection_detected', { status: 'extracting' }, { status: 'needs_review', quarantined: true, grounding });
+        return;
+      }
       if (!grounding.grounded) {
         await tx.query(
-          `UPDATE invoices SET status = 'needs_review', match_status = 'exception', updated_at = now() WHERE id = $1`,
-          [payload.invoiceId],
+          `UPDATE invoices SET status = 'needs_review', match_status = 'exception', updated_at = now() WHERE id = $1 AND tenant_id = $2`,
+          [payload.invoiceId, tenantId],
         );
         await recordException(tx, tenantId, preCheck.clientId, payload.invoiceId, 'EXTRACTION_UNGROUNDED', 'critical', grounding);
         await appendSystemAudit(tx, tenantId, preCheck.clientId, payload.invoiceId, 'system:worker', 'extraction_ungrounded', { status: 'extracting' }, { status: 'needs_review', grounding });
         return;
       }
+    }
+
+    const completeness = validateExtractionCompleteness(data);
+    if (!completeness.complete) {
+      await tx.query(
+        `UPDATE invoices SET status = 'needs_review', match_status = 'exception', updated_at = now() WHERE id = $1`,
+        [payload.invoiceId],
+      );
+      await recordException(tx, tenantId, preCheck.clientId, payload.invoiceId, 'EXTRACTION_INCOMPLETE', 'high', {
+        missingFields: completeness.missingFields,
+      });
+      await appendSystemAudit(tx, tenantId, preCheck.clientId, payload.invoiceId, 'system:worker', 'extraction_incomplete', { status: 'extracting' }, { status: 'needs_review', missingFields: completeness.missingFields });
+      return;
     }
 
     const cur = asCurrencyCode(data.currency!);
@@ -978,13 +1087,24 @@ export async function runRetentionCleanup(
 }
 
 async function main(): Promise<void> {
-  const rootEnv = resolve(import.meta.dirname, '../../../.env');
+  const rootDir = resolve(import.meta.dirname, '../../..');
+  const rootEnv = resolve(rootDir, '.env');
   if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
   const cfg = loadConfig();
-  const pool = createPgPool(cfg.DATABASE_URL);
+  const pool = createPgPool(cfg.DATABASE_URL, {
+    max: cfg.PG_POOL_MAX,
+    sslMode: cfg.PG_SSL,
+    statementTimeoutMs: cfg.STATEMENT_TIMEOUT_MS,
+    idleInTransactionSessionTimeoutMs: cfg.IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS,
+  });
   const queue = new PgJobQueue(pool);
-  const artifacts = createArtifactStore(cfg);
+  const artifacts = createArtifactStore({
+    ...cfg,
+    ARTIFACT_LOCAL_DIR: isAbsolute(cfg.ARTIFACT_LOCAL_DIR)
+      ? cfg.ARTIFACT_LOCAL_DIR
+      : resolve(rootDir, cfg.ARTIFACT_LOCAL_DIR),
+  });
   const extractor: AiExtractorPort =
     cfg.AI_PROVIDER === 'gemini' && cfg.GEMINI_API_KEY && cfg.GEMINI_EXTRACTION_MODEL
       ? new GeminiInvoiceExtractor({ apiKey: cfg.GEMINI_API_KEY, model: cfg.GEMINI_EXTRACTION_MODEL })

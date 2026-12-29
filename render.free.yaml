@@ -1,0 +1,71 @@
+# $0 Free Live Demo Blueprint (Render Free Web Service + Neon Free Postgres + Vercel Free Frontend)
+# For full paid production isolation (separate worker + R2 + Render Postgres), use render.yaml.
+services:
+  - type: web
+    name: ledgermatch-demo-api
+    runtime: node
+    plan: free
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @ledgermatch/config --filter @ledgermatch/domain --filter @ledgermatch/application --filter @ledgermatch/infrastructure --filter @ledgermatch/api --filter @ledgermatch/worker build
+    startCommand: pnpm start:free
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: PG_SSL
+        value: require
+      - key: AUTO_MIGRATE_ON_BOOT
+        value: "true"
+      - key: AUTO_SEED_DEMO_ON_BOOT
+        value: "true"
+      # Non-superuser ledgermatch_app Neon URL (required for fail-closed RLS)
+      - key: DATABASE_URL
+        sync: false
+      # Neon admin owner URL (used only once at boot by run-migrations.mjs)
+      - key: MIGRATION_DATABASE_URL
+        sync: false
+      - key: LEDGERMATCH_APP_PASSWORD
+        sync: false
+      - key: LEDGERMATCH_WEBHOOK_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEB_ORIGIN
+        sync: false
+      - key: TRUST_PROXY
+        value: "1"
+      - key: TOKEN_ENCRYPTION_KEY_BASE64
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY_VERSION
+        value: v1
+      - key: METRICS_TOKEN
+        generateValue: true
+      - key: ARTIFACT_STORE
+        value: local
+      - key: ARTIFACT_LOCAL_DIR
+        value: ./.data/artifacts
+      - key: AI_PROVIDER
+        value: gemini
+      - key: AI_ALLOW_FREE_TIER_IN_PROD
+        value: "true"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_EXTRACTION_MODEL
+        value: gemini-2.5-flash
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: EMAIL_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        value: onboarding@resend.dev
+      - key: DEMO_EMAIL
+        sync: false
+      - key: DEMO_PASSWORD
+        sync: false
+      - key: WORKER_CONCURRENCY
+        value: "1"
+      - key: WORKER_MAX_RSS_MB
+        value: "400"
+      - key: RETENTION_DAYS
+        value: "90"

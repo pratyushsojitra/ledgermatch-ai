@@ -14,13 +14,41 @@ const dbUrl =
   process.env.DATABASE_URL ||
   'postgres://postgres:postgres@localhost:5432/ledgermatch';
 
+function makeClientConfig(connectionString) {
+  const sslMode = process.env.PG_SSL || '';
+  const needsSsl =
+    sslMode === 'require' ||
+    sslMode === 'verify-full' ||
+    connectionString.includes('sslmode=require') ||
+    connectionString.includes('sslmode=verify-full');
+  if (!needsSsl) return { connectionString };
+  return {
+    connectionString,
+    ssl: { rejectUnauthorized: sslMode === 'verify-full' },
+  };
+}
+
 async function ensureDatabaseExists(targetUrl) {
+  // Try connecting directly to target DB first (standard on Neon, Supabase, and Render Postgres).
+  const directClient = new pg.Client(makeClientConfig(targetUrl));
+  try {
+    await directClient.connect();
+    await directClient.query('SELECT 1');
+    await directClient.end();
+    return;
+  } catch (err) {
+    await directClient.end().catch(() => {});
+    if (err?.code !== '3D000') {
+      throw err;
+    }
+  }
+
   const parsed = new URL(targetUrl);
   const dbName = parsed.pathname.replace(/^\//, '');
   if (!dbName || !/^[a-zA-Z0-9_]+$/.test(dbName)) return;
 
   parsed.pathname = '/postgres';
-  const adminClient = new pg.Client({ connectionString: parsed.toString() });
+  const adminClient = new pg.Client(makeClientConfig(parsed.toString()));
   await adminClient.connect();
   const exists = await adminClient.query('SELECT 1 FROM pg_database WHERE datname = $1', [dbName]);
   if (exists.rowCount === 0) {
@@ -38,21 +66,26 @@ async function ensureRolesExist(client) {
     throw new Error('LEDGERMATCH_APP_PASSWORD and LEDGERMATCH_WEBHOOK_PASSWORD are required in production');
   }
   const esc = (s) => s.replaceAll("'", "''");
+  const syncExistingPw = Boolean(
+    process.env.LEDGERMATCH_APP_PASSWORD || process.env.LEDGERMATCH_WEBHOOK_PASSWORD,
+  );
   await client.query(`
     DO $$
     BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ledgermatch_app') THEN
         CREATE ROLE ledgermatch_app WITH LOGIN PASSWORD '${esc(appPw)}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+      ${syncExistingPw ? `ELSE\n        ALTER ROLE ledgermatch_app WITH LOGIN PASSWORD '${esc(appPw)}';` : ''}
       END IF;
       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ledgermatch_webhook_ingest') THEN
         CREATE ROLE ledgermatch_webhook_ingest WITH LOGIN PASSWORD '${esc(whPw)}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+      ${syncExistingPw ? `ELSE\n        ALTER ROLE ledgermatch_webhook_ingest WITH LOGIN PASSWORD '${esc(whPw)}';` : ''}
       END IF;
     END $$;
   `);
 }
 
 async function verifyRls() {
-  const client = new pg.Client({ connectionString: dbUrl });
+  const client = new pg.Client(makeClientConfig(dbUrl));
   await client.connect();
   try {
     const sql = readFileSync(join(__dirname, '004_verify_rls.sql'), 'utf8');
@@ -71,7 +104,7 @@ async function main() {
 
   await ensureDatabaseExists(dbUrl);
 
-  const client = new pg.Client({ connectionString: dbUrl });
+  const client = new pg.Client(makeClientConfig(dbUrl));
   await client.connect();
   try {
     await ensureRolesExist(client);

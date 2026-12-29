@@ -5,6 +5,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '../../lib/api';
 
+const DEMO_EMAIL = process.env.NEXT_PUBLIC_DEMO_EMAIL?.trim() ?? '';
+const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD ?? '';
+
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
@@ -12,14 +15,13 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function submitCredentials(nextEmail: string, nextPassword: string) {
     setError(null);
     setLoading(true);
     try {
       await apiFetch('/v1/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: nextEmail, password: nextPassword }),
       });
       router.push('/dashboard');
     } catch (err) {
@@ -27,6 +29,18 @@ export default function LoginPage() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    await submitCredentials(email, password);
+  }
+
+  async function handleDemoLogin() {
+    if (!DEMO_EMAIL || !DEMO_PASSWORD) return;
+    setEmail(DEMO_EMAIL);
+    setPassword(DEMO_PASSWORD);
+    await submitCredentials(DEMO_EMAIL, DEMO_PASSWORD);
   }
 
   return (
@@ -78,6 +92,39 @@ export default function LoginPage() {
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
+
+        {DEMO_EMAIL && DEMO_PASSWORD && (
+          <div
+            style={{
+              marginTop: 16,
+              padding: 12,
+              borderRadius: 10,
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginBottom: 8 }}>
+              Evaluating LedgerMatch? Launch the pre-seeded demo workspace with sample POs, receipts, and flagged exceptions:
+            </div>
+            <button
+              type="button"
+              onClick={handleDemoLogin}
+              disabled={loading}
+              style={{
+                width: '100%',
+                padding: '9px 14px',
+                borderRadius: 8,
+                border: '1px solid var(--accent)',
+                background: 'rgba(16, 185, 129, 0.12)',
+                color: 'var(--accent)',
+                fontWeight: 600,
+                cursor: loading ? 'wait' : 'pointer',
+              }}
+            >
+              {loading ? 'Signing in...' : '1-Click Live Demo Sign In'}
+            </button>
+          </div>
+        )}
 
         <p style={{ color: 'var(--muted)', fontSize: '0.88rem', marginTop: 20, textAlign: 'center' }}>
           New firm?{' '}

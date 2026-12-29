@@ -5,7 +5,20 @@ import type { z } from 'zod';
  * Never uses IEEE-754 Number() * 100.
  */
 export function parseDecimalToMinorUnits(raw: string, exponent = 2): bigint {
-  const clean = raw.replace(/[$,\s]/g, '').trim();
+  const trimmed = raw.trim().replace(/^([$€£¥₹])\s*/, '');
+  const signMatch = /^([+-])?(.*)$/.exec(trimmed);
+  const signPrefix = signMatch?.[1] ?? '';
+  let numStr = (signMatch?.[2] ?? '').replace(/^([$€£¥₹])\s*/, '').replace(/\s+/g, '');
+
+  if (numStr.includes(',')) {
+    // Reject malformed comma groupings such as "1,2.3" or "12,,34"
+    if (!/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(numStr)) {
+      throw new Error(`Invalid money grouping: ${raw}`);
+    }
+    numStr = numStr.replace(/,/g, '');
+  }
+
+  const clean = `${signPrefix}${numStr}`;
   const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(clean);
   if (!match) {
     throw new Error(`Invalid money string: ${raw}`);
@@ -19,7 +32,8 @@ export function parseDecimalToMinorUnits(raw: string, exponent = 2): bigint {
   const fracPadded = fracRaw.padEnd(exponent, '0');
   const scale = 10n ** BigInt(exponent);
   const fracPart = fracPadded ? BigInt(fracPadded) : 0n;
-  return sign * (intPart * scale + fracPart);
+  const result = sign * (intPart * scale + fracPart);
+  return result === 0n ? 0n : result;
 }
 
 /**

@@ -109,7 +109,18 @@ flowchart LR
 
 ## Render Deployment (`render.yaml`)
 
-- Deploys natively with managed PostgreSQL + two `starter` (non-sleeping) services (`ledgermatch-api` web service and `ledgermatch-worker` background worker) with zero Redis dependency.
+- Deploys natively with a managed PostgreSQL database (`ledgermatch-db`) and three `starter` (non-sleeping) services with zero Redis dependency:
+  1. `ledgermatch-web` (Next.js frontend, health check `/api/health`, proxies `/v1/*` to `ledgermatch-api` via `INTERNAL_API_URL` so `__Host-lm_session` cookies stay first-party)
+  2. `ledgermatch-api` (Fastify API, health check `/health`, connects strictly as non-superuser `ledgermatch_app` role)
+  3. `ledgermatch-worker` (PostgreSQL `SKIP LOCKED` job worker + PDF/AI reconciliation + R2 retention)
+- Before booting production traffic, run migrations with `MIGRATION_DATABASE_URL` (`LEDGERMATCH_APP_PASSWORD` and `LEDGERMATCH_WEBHOOK_PASSWORD` set) so `ledgermatch_app` (`NOBYPASSRLS`) and `ledgermatch_webhook_ingest` are provisioned, then set `DATABASE_URL` to the `ledgermatch_app` credentials on both `ledgermatch-api` and `ledgermatch-worker`.
+
+### $0 Free Live Demo Deploy (`render.free.yaml` + Neon + Vercel)
+
+To publish a live resume/demo URL for **$0/month (no card required)** while keeping all features active:
+1. **PostgreSQL 16 (Neon Free):** Create a Neon project, keep the admin URL (`MIGRATION_DATABASE_URL`), and set `LEDGERMATCH_APP_PASSWORD` / `LEDGERMATCH_WEBHOOK_PASSWORD`.
+2. **Backend (`render.free.yaml`):** Deploy 1 Render Free Web Service running `pnpm start:free` (runs API + Worker inside 512 MB RAM with auto-migrations + idempotent demo workspace seed).
+3. **Frontend (Vercel Free):** Import `apps/web` as a Next.js project on Vercel with `NEXT_PUBLIC_API_URL=""` and `INTERNAL_API_URL=https://<your-render-service>.onrender.com` (keeps `__Host-lm_session` cookies first-party and warms up `/health` on landing page load). Optional `NEXT_PUBLIC_DEMO_EMAIL` / `NEXT_PUBLIC_DEMO_PASSWORD` unlocks a 1-click demo login button on `/login`.
 
 ---
 

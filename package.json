@@ -10,6 +10,8 @@
     "db:setup": "node migrations/run-migrations.mjs",
     "db:reset": "node scripts/db-reset.mjs",
     "db:verify-rls": "node migrations/run-migrations.mjs --verify-rls",
+    "db:seed-demo": "node scripts/seed-demo.mjs",
+    "start:free": "node scripts/start-free-combined.mjs",
     "check:ai": "tsx scripts/check-ai.ts",
     "build": "pnpm -r build",
     "lint": "eslint packages/application/src packages/infrastructure/src apps/api/src",

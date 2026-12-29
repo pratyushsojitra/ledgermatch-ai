@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { isAbsolute, resolve } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
@@ -17,7 +18,7 @@ import {
   PostgresReconciliationRepository,
   type ArtifactStore,
 } from '@ledgermatch/infrastructure';
-import { consoleEmailProvider, type EmailProvider } from './auth/email-provider.js';
+import { createEmailProviderFromEnv, type EmailProvider } from './auth/email-provider.js';
 import { makeRequireAuth, makeRequireTotpStepUp } from './plugins/auth-guard.js';
 import { registerErrorHandlers } from './plugins/error-handler.js';
 import { registerAuthRoutes } from './routes/auth.routes.js';
@@ -63,11 +64,15 @@ export async function buildApiApp(deps: BuildApiAppDeps): Promise<FastifyInstanc
   const reconciliationRepo = new PostgresReconciliationRepository(deps.pool);
   const integrationsRepo = new PostgresIntegrationsRepository(deps.pool);
   const jobQueue = new PgJobQueue(deps.pool);
+  const rawArtifactDir = process.env.ARTIFACT_LOCAL_DIR ?? './.data/artifacts';
+  const resolvedArtifactDir = isAbsolute(rawArtifactDir)
+    ? rawArtifactDir
+    : resolve(import.meta.dirname, '../../..', rawArtifactDir);
   const artifacts =
     deps.artifacts ??
     createArtifactStore({
       ARTIFACT_STORE: process.env.ARTIFACT_STORE ?? 'local',
-      ARTIFACT_LOCAL_DIR: process.env.ARTIFACT_LOCAL_DIR ?? './.data/artifacts',
+      ARTIFACT_LOCAL_DIR: resolvedArtifactDir,
       R2_ENDPOINT: process.env.R2_ENDPOINT,
       R2_BUCKET: process.env.R2_BUCKET,
       R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
@@ -160,6 +165,8 @@ export async function buildApiApp(deps: BuildApiAppDeps): Promise<FastifyInstanc
   });
   const requireTotpStepUp = makeRequireTotpStepUp(deps.pool, deps.encryptionKeyBase64);
 
+  const resolvedEmailProvider = deps.emailProvider ?? createEmailProviderFromEnv();
+
   await registerAuthRoutes(app, {
     pool: deps.pool,
     authRepo,
@@ -168,17 +175,19 @@ export async function buildApiApp(deps: BuildApiAppDeps): Promise<FastifyInstanc
     nodeEnv,
     encryptionKeyBase64: deps.encryptionKeyBase64,
     encryptionKeyVersion: deps.encryptionKeyVersion ?? process.env.TOKEN_ENCRYPTION_KEY_VERSION ?? 'v1',
-    emailProvider: deps.emailProvider ?? consoleEmailProvider,
+    emailProvider: resolvedEmailProvider,
     requireAuth,
   });
 
   await registerReconciliationRoutes(app, {
+    pool: deps.pool,
     repo: reconciliationRepo,
     extractor,
     artifacts,
     jobQueue,
     requireAuth,
     requireTotpStepUp,
+    emailProvider: resolvedEmailProvider,
     consumeUploadQuota: (tenantId) => integrationsRepo.consumeUploadQuota(tenantId),
   });
 

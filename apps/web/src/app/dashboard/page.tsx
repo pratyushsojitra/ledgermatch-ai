@@ -31,6 +31,35 @@ interface BillingUsageResponse {
   usage: { docs_this_month: number; clients: number; users: number; extractions_this_month: number };
 }
 
+interface TeamMember {
+  id: string;
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  status: string;
+  email_verified_at: string | null;
+  created_at: string;
+}
+
+interface PolicyResponse {
+  policy: {
+    max_price_variance_bps: number;
+    max_rounding_delta_minor: number;
+    allow_overbill_qty: boolean;
+    allow_shipping_without_po: boolean;
+    max_shipping_pct_of_subtotal: number;
+    tax_mode: string;
+    expected_tax_rate_bps: number | null;
+    tax_tolerance_minor: number;
+  } | null;
+  tenantSettings: {
+    auto_approve_matched: boolean;
+    require_second_approver: boolean;
+  };
+  uomAliases: Array<{ id: string; alias: string; canonical_uom: string }>;
+}
+
 interface InvoiceSummary {
   id: string;
   invoiceNumber: string | null;
@@ -93,15 +122,75 @@ interface InvoiceDetail extends InvoiceSummary {
 
 type TabKey = 'queue' | 'pos' | 'vendors' | 'integrations';
 
-const ZERO_DECIMAL_CURRENCIES = new Set(['JPY', 'KRW', 'VND', 'CLP', 'ISK']);
-const THREE_DECIMAL_CURRENCIES = new Set(['KWD', 'BHD', 'OMR', 'JOD', 'TND']);
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  'BIF',
+  'CLP',
+  'DJF',
+  'GNF',
+  'ISK',
+  'JPY',
+  'KMF',
+  'KRW',
+  'PYG',
+  'RWF',
+  'UGX',
+  'VND',
+  'VUV',
+  'XAF',
+  'XOF',
+  'XPF',
+]);
+const THREE_DECIMAL_CURRENCIES = new Set(['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND']);
+const FOUR_DECIMAL_CURRENCIES = new Set(['CLF', 'UYW']);
 
-function formatMinor(minor: number | null, currency: string | null): string {
+function formatMinor(minor: number | bigint | null, currency: string | null): string {
   if (minor === null) return '-';
   const cur = (currency ?? 'USD').toUpperCase();
-  const exp = ZERO_DECIMAL_CURRENCIES.has(cur) ? 0 : THREE_DECIMAL_CURRENCIES.has(cur) ? 3 : 2;
-  const divisor = 10 ** exp;
-  return `${cur} ${(minor / divisor).toFixed(exp)}`;
+  const exp = ZERO_DECIMAL_CURRENCIES.has(cur)
+    ? 0
+    : THREE_DECIMAL_CURRENCIES.has(cur)
+      ? 3
+      : FOUR_DECIMAL_CURRENCIES.has(cur)
+        ? 4
+        : 2;
+  const val = typeof minor === 'bigint' ? minor : BigInt(Math.trunc(minor));
+  const sign = val < 0n ? '-' : '';
+  const abs = val < 0n ? -val : val;
+  let scale = 1n;
+  for (let i = 0; i < exp; i++) {
+    scale *= 10n;
+  }
+  const whole = abs / scale;
+  if (exp === 0) return `${cur} ${sign}${whole.toString()}`;
+  const frac = (abs % scale).toString().padStart(exp, '0');
+  return `${cur} ${sign}${whole.toString()}.${frac}`;
+}
+
+function formatInvoiceStatus(status: string): string {
+  switch (status) {
+    case 'all':
+      return 'All';
+    case 'ready_to_approve':
+      return 'Ready to Approve';
+    case 'needs_review':
+      return 'Needs Review';
+    case 'waiting_for_receipt':
+      return 'Waiting Receipt';
+    case 'approved':
+      return 'Approved';
+    case 'synced':
+      return 'Synced to QBO';
+    case 'rejected':
+      return 'Rejected';
+    case 'on_hold':
+      return 'On Hold';
+    case 'duplicate':
+      return 'Duplicate';
+    case 'quota_exceeded':
+      return 'Limit Reached';
+    default:
+      return status.replaceAll('_', ' ');
+  }
 }
 
 function downloadSampleCsv(filename: string, content: string) {
@@ -118,8 +207,20 @@ export default function DashboardPage() {
   const router = useRouter();
   const [me, setMe] = useState<MeResponse | null>(null);
   const [tab, setTab] = useState<TabKey>('queue');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'needs_review' | 'approved' | 'rejected'>('all');
+  const [filterStatus, setFilterStatus] = useState<
+    | 'all'
+    | 'ready_to_approve'
+    | 'needs_review'
+    | 'waiting_for_receipt'
+    | 'approved'
+    | 'synced'
+    | 'rejected'
+    | 'on_hold'
+    | 'duplicate'
+    | 'quota_exceeded'
+  >('all');
   const [search, setSearch] = useState('');
+  const [selectedBulkIds, setSelectedBulkIds] = useState<string[]>([]);
 
   const [invoices, setInvoices] = useState<InvoiceSummary[]>([]);
   const [pos, setPos] = useState<PoSummary[]>([]);
@@ -129,6 +230,7 @@ export default function DashboardPage() {
 
   const [overrideReason, setOverrideReason] = useState('');
   const [totpCode, setTotpCode] = useState('');
+  const [totpVerifyCode, setTotpVerifyCode] = useState('');
   const [totpEnrollData, setTotpEnrollData] = useState<{ secret: string; otpauthUri: string; recoveryCodes: string[] } | null>(null);
   const [qboConnected, setQboConnected] = useState(false);
   const [billingPlan, setBillingPlan] = useState('pilot');
@@ -137,7 +239,15 @@ export default function DashboardPage() {
   const [newClientName, setNewClientName] = useState('');
   const [newClientCurrency, setNewClientCurrency] = useState('USD');
   const [priceTolBps, setPriceTolBps] = useState(100);
-  const [qtyTolBps, setQtyTolBps] = useState(0);
+  const [allowShippingWithoutPo, setAllowShippingWithoutPo] = useState(false);
+  const [maxShippingPctBps, setMaxShippingPctBps] = useState(1000);
+  const [autoApproveMatched, setAutoApproveMatched] = useState(false);
+  const [requireSecondApprover, setRequireSecondApprover] = useState(false);
+  const [uomAliasesText, setUomAliasesText] = useState('');
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteName, setInviteName] = useState('');
+  const [inviteRole, setInviteRole] = useState<'bookkeeper' | 'reviewer' | 'read_only' | 'admin' | 'owner'>('bookkeeper');
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -165,6 +275,33 @@ export default function DashboardPage() {
     }
   }, []);
 
+  const refreshClientMeta = useCallback(async (cid: string, role?: string) => {
+    apiFetch<{ connected: boolean }>(`/v1/qbo/status?clientId=${cid}`)
+      .then((q) => setQboConnected(q.connected))
+      .catch(() => setQboConnected(false));
+
+    apiFetch<PolicyResponse>(`/v1/policies?clientId=${cid}`)
+      .then((p) => {
+        if (p.policy) {
+          setPriceTolBps(p.policy.max_price_variance_bps ?? 100);
+          setAllowShippingWithoutPo(Boolean(p.policy.allow_shipping_without_po));
+          setMaxShippingPctBps(p.policy.max_shipping_pct_of_subtotal ?? 1000);
+        }
+        setAutoApproveMatched(Boolean(p.tenantSettings?.auto_approve_matched));
+        setRequireSecondApprover(Boolean(p.tenantSettings?.require_second_approver));
+        setUomAliasesText(
+          (p.uomAliases ?? []).map((u) => `${u.alias}=${u.canonical_uom}`).join('\n'),
+        );
+      })
+      .catch(() => {});
+
+    if (role === 'owner' || role === 'admin') {
+      apiFetch<{ members: TeamMember[] }>('/v1/team')
+        .then((t) => setTeamMembers(t.members ?? []))
+        .catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     apiFetch<MeResponse>('/v1/auth/me')
       .then(async (userRes) => {
@@ -173,9 +310,7 @@ export default function DashboardPage() {
         if (cid) {
           setSelectedClientId(cid);
           await refreshAll(cid);
-          apiFetch<{ connected: boolean }>(`/v1/qbo/status?clientId=${cid}`)
-            .then((q) => setQboConnected(q.connected))
-            .catch(() => {});
+          await refreshClientMeta(cid, userRes.user.role);
         }
         apiFetch<BillingUsageResponse>('/v1/billing/usage')
           .then((b) => {
@@ -186,7 +321,7 @@ export default function DashboardPage() {
       })
       .catch(() => router.replace('/login'))
       .finally(() => setLoading(false));
-  }, [router, refreshAll]);
+  }, [router, refreshAll, refreshClientMeta]);
 
   const filteredInvoices = useMemo(() => {
     return invoices.filter((inv) => {
@@ -424,7 +559,7 @@ export default function DashboardPage() {
   const activeClient = me.clients.find((c) => c.id === clientId) ?? me.clients[0];
   const pendingCount = invoices.filter((i) => i.status === 'needs_review' || i.status === 'ready_to_approve').length;
   const distinctCurrencies = new Set(invoices.map((i) => i.currency).filter(Boolean));
-  const totalMinorSum = invoices.reduce((acc, i) => acc + (i.totalMinor ?? 0), 0);
+  const totalMinorSum = invoices.reduce((acc, i) => acc + BigInt(Math.trunc(i.totalMinor ?? 0)), 0n);
   const kpiTotalDisplay =
     distinctCurrencies.size > 1
       ? 'Mixed currencies'
@@ -458,7 +593,9 @@ export default function DashboardPage() {
               onChange={(e) => {
                 const cid = e.target.value;
                 setSelectedClientId(cid);
+                setSelectedBulkIds([]);
                 void refreshAll(cid);
+                void refreshClientMeta(cid, me?.user.role);
               }}
               style={{ marginTop: 6, width: '100%', fontSize: '0.8rem' }}
             >
@@ -596,7 +733,24 @@ export default function DashboardPage() {
             {statusMsg}
           </div>
         )}
-        {errorMsg && <div className="error-box">{errorMsg}</div>}
+        {errorMsg && (
+          <div
+            className="error-box"
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}
+          >
+            <span>{errorMsg}</span>
+            {(errorMsg.includes('QUOTA') || errorMsg.includes('LIMIT') || errorMsg.includes('PILOT')) && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ padding: '4px 12px', fontSize: '0.8rem', whiteSpace: 'nowrap' }}
+                onClick={() => setTab('integrations')}
+              >
+                Upgrade Plan →
+              </button>
+            )}
+          </div>
+        )}
 
         {me.user.emailVerified === false && (
           <div
@@ -641,6 +795,73 @@ export default function DashboardPage() {
           </div>
         )}
 
+        {/* Simple 3-Step Client Workflow Guide */}
+        {(pos.length === 0 || invoices.length === 0) && (
+          <div
+            className="card"
+            style={{
+              marginBottom: 18,
+              borderColor: 'var(--primary)',
+              background: 'var(--surface-2)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 10,
+                marginBottom: 10,
+              }}
+            >
+              <strong>Quick Start: Simple 3-Step Invoice Matching</strong>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                  onClick={() =>
+                    downloadSampleCsv(
+                      'sample_pos.csv',
+                      'po_number,vendor_name,currency,line_no,item_code,description,ordered_qty,uom,unit_price\nPO-2001,Global Fasteners,USD,1,BOLT-8,Stainless Steel Bolt M8,500,each,1.25\n',
+                    )
+                  }
+                >
+                  Sample PO CSV
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                  onClick={() =>
+                    downloadSampleCsv(
+                      'sample_receipts.csv',
+                      'receipt_number,po_number,vendor_name,line_no,received_qty,accepted_qty,uom\nGRN-901,PO-2001,Global Fasteners,1,500,480,each\n',
+                    )
+                  }
+                >
+                  Sample Receipt CSV
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: '4px 12px', fontSize: '0.78rem' }}
+                  disabled={busy || !clientId}
+                  onClick={runSampleDemo}
+                >
+                  + Try 1-Click Live Demo
+                </button>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', fontSize: '0.84rem', color: 'var(--muted)' }}>
+              <span>{pos.length > 0 ? '✅' : '1️⃣'} Upload PO &amp; Receipt CSV ({pos.length} POs)</span>
+              <span>{invoices.length > 0 ? '✅' : '2️⃣'} Upload Vendor Invoice PDF (or forward to alias)</span>
+              <span>3️⃣ Fix any price/qty mismatch &amp; Approve to QuickBooks / CSV</span>
+            </div>
+          </div>
+        )}
+
         {/* KPI Cards */}
         <div className="grid-4" style={{ marginBottom: 24 }}>
           <article className="card">
@@ -675,18 +896,87 @@ export default function DashboardPage() {
           <div className="grid-2" style={{ alignItems: 'start', gridTemplateColumns: '0.9fr 1.1fr' }}>
             {/* Left Pane: Filterable Queue */}
             <section className="card">
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                {(['all', 'needs_review', 'approved', 'rejected'] as const).map((s) => (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+                {(
+                  [
+                    'all',
+                    'ready_to_approve',
+                    'needs_review',
+                    'waiting_for_receipt',
+                    'approved',
+                    'synced',
+                    'rejected',
+                    'quota_exceeded',
+                  ] as const
+                ).map((s) => (
                   <button
                     key={s}
                     type="button"
                     onClick={() => setFilterStatus(s)}
                     className={`btn ${filterStatus === s ? 'btn-primary' : 'btn-secondary'}`}
-                    style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                    style={{ padding: '5px 10px', fontSize: '0.76rem' }}
                   >
-                    {s.replace('_', ' ')}
+                    {formatInvoiceStatus(s)}
                   </button>
                 ))}
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                  disabled={busy || !clientId || selectedBulkIds.length === 0}
+                  onClick={async () => {
+                    if (!clientId || selectedBulkIds.length === 0) return;
+                    setBusy(true);
+                    setErrorMsg(null);
+                    try {
+                      const res = await apiFetch<{ approvedIds: string[]; skippedIds: string[] }>(
+                        '/v1/invoices/bulk-approve',
+                        {
+                          method: 'POST',
+                          headers: totpCode.trim() ? { 'X-TOTP-Code': totpCode.trim() } : {},
+                          body: JSON.stringify({ invoiceIds: selectedBulkIds }),
+                        },
+                      );
+                      setSelectedBulkIds([]);
+                      setStatusMsg(
+                        `Approved ${res.approvedIds.length} invoice(s)` +
+                          (res.skippedIds.length > 0 ? ` (${res.skippedIds.length} skipped)` : '.'),
+                      );
+                      await refreshAll(clientId);
+                    } catch (err) {
+                      setErrorMsg(err instanceof Error ? err.message : 'Bulk approve failed');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Bulk Approve ({selectedBulkIds.length})
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '5px 10px', fontSize: '0.76rem' }}
+                  disabled={busy || !clientId}
+                  onClick={async () => {
+                    if (!clientId) return;
+                    try {
+                      const res = await fetch(`${API_URL}/v1/invoices/export-csv?clientId=${clientId}`, {
+                        credentials: 'include',
+                      });
+                      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+                      const csvText = await res.text();
+                      downloadSampleCsv('ledgermatch-approved-bills.csv', csvText);
+                      setStatusMsg('Exported approved bills CSV.');
+                    } catch (err) {
+                      setErrorMsg(err instanceof Error ? err.message : 'CSV export failed');
+                    }
+                  }}
+                >
+                  Export Approved CSV
+                </button>
               </div>
 
               <div className="form-group" style={{ marginBottom: 12 }}>
@@ -708,51 +998,75 @@ export default function DashboardPage() {
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {filteredInvoices.map((inv) => (
-                    <button
+                    <div
                       key={inv.id}
-                      type="button"
-                      onClick={() => selectInvoice(inv.id)}
                       style={{
-                        textAlign: 'left',
-                        padding: 14,
+                        display: 'flex',
+                        gap: 8,
+                        alignItems: 'center',
+                        padding: 12,
                         borderRadius: 10,
                         border:
                           selectedId === inv.id
                             ? '1px solid var(--primary)'
                             : '1px solid var(--border)',
                         background: selectedId === inv.id ? 'var(--surface-2)' : 'var(--bg)',
-                        color: 'var(--text)',
-                        cursor: 'pointer',
                       }}
                     >
-                      <div
-                        style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}
-                      >
-                        <strong>{inv.invoiceNumber ?? 'Unnumbered'}</strong>
-                        <span
-                          className={`badge ${
-                            inv.status === 'approved'
-                              ? 'pill-ok'
-                              : inv.status === 'rejected'
-                                ? 'pill-danger'
-                                : 'pill-warn'
-                          }`}
-                        >
-                          {inv.status}
-                        </span>
-                      </div>
-                      <div
+                      {inv.status === 'ready_to_approve' && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${inv.invoiceNumber ?? inv.id}`}
+                          checked={selectedBulkIds.includes(inv.id)}
+                          onChange={(e) => {
+                            setSelectedBulkIds((prev) =>
+                              e.target.checked ? [...prev, inv.id] : prev.filter((id) => id !== inv.id),
+                            );
+                          }}
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => selectInvoice(inv.id)}
                         style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          color: 'var(--muted)',
-                          fontSize: '0.84rem',
+                          flex: 1,
+                          textAlign: 'left',
+                          background: 'transparent',
+                          border: 'none',
+                          color: 'var(--text)',
+                          cursor: 'pointer',
+                          padding: 0,
                         }}
                       >
-                        <span>{inv.vendorName ?? 'Unknown Vendor'}</span>
-                        <span>{formatMinor(inv.totalMinor, inv.currency)}</span>
-                      </div>
-                    </button>
+                        <div
+                          style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}
+                        >
+                          <strong>{inv.invoiceNumber ?? 'Unnumbered'}</strong>
+                          <span
+                            className={`badge ${
+                              inv.status === 'approved' || inv.status === 'synced'
+                                ? 'pill-ok'
+                                : inv.status === 'rejected' || inv.status === 'quota_exceeded'
+                                  ? 'pill-danger'
+                                  : 'pill-warn'
+                            }`}
+                          >
+                            {formatInvoiceStatus(inv.status)}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            color: 'var(--muted)',
+                            fontSize: '0.84rem',
+                          }}
+                        >
+                          <span>{inv.vendorName ?? 'Unknown Vendor'}</span>
+                          <span>{formatMinor(inv.totalMinor, inv.currency)}</span>
+                        </div>
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}
@@ -850,7 +1164,36 @@ export default function DashboardPage() {
                               />{' '}
                               {line.uom}
                             </td>
-                            <td>{formatMinor(line.unitPriceMinor, detail.currency)}</td>
+                            <td>
+                              <input
+                                type="number"
+                                min={0}
+                                title="Unit price in minor units"
+                                defaultValue={line.unitPriceMinor ?? 0}
+                                style={{ width: 84, fontSize: '0.8rem' }}
+                                onBlur={async (e) => {
+                                  const nextPrice = Number(e.target.value);
+                                  if (!Number.isInteger(nextPrice) || nextPrice < 0 || nextPrice === line.unitPriceMinor || !clientId) {
+                                    return;
+                                  }
+                                  try {
+                                    await apiFetch(`/v1/invoices/${detail.id}/lines`, {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({
+                                        lines: [{ id: line.id, unitPriceMinor: nextPrice }],
+                                      }),
+                                    });
+                                    setStatusMsg(`Updated line #${line.lineNo} unit price & re-reconciled.`);
+                                    await refreshAll(clientId, detail.id);
+                                  } catch (err) {
+                                    setErrorMsg(err instanceof Error ? err.message : 'Line price update failed');
+                                  }
+                                }}
+                              />
+                              <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                                {formatMinor(line.unitPriceMinor, detail.currency)}
+                              </div>
+                            </td>
                             <td>
                               <strong>{formatMinor(line.lineTotalMinor, detail.currency)}</strong>
                             </td>
@@ -890,16 +1233,52 @@ export default function DashboardPage() {
                         <strong style={{ fontSize: '0.86rem' }}>
                           1-Click Vendor Dispute Draft
                         </strong>
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          style={{ padding: '4px 10px', fontSize: '0.78rem' }}
-                          onClick={() =>
-                            navigator.clipboard.writeText(detail.disputeEmailDraft ?? '')
-                          }
-                        >
-                          Copy Email
-                        </button>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                            onClick={() =>
+                              navigator.clipboard.writeText(detail.disputeEmailDraft ?? '')
+                            }
+                          >
+                            Copy Email
+                          </button>
+                          <a
+                            className="btn btn-secondary"
+                            style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                            href={`mailto:?subject=${encodeURIComponent(
+                              `Invoice ${detail.invoiceNumber ?? detail.id} Discrepancy`,
+                            )}&body=${encodeURIComponent(detail.disputeEmailDraft ?? '')}`}
+                          >
+                            Open Mail App
+                          </a>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                            disabled={busy || !clientId}
+                            onClick={async () => {
+                              if (!clientId) return;
+                              setBusy(true);
+                              setErrorMsg(null);
+                              try {
+                                await apiFetch(`/v1/invoices/${detail.id}/dispute-sent`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ note: 'Vendor dispute logged from dashboard' }),
+                                });
+                                setStatusMsg('Dispute marked as sent and recorded in audit log.');
+                                await refreshAll(clientId, detail.id);
+                              } catch (err) {
+                                setErrorMsg(err instanceof Error ? err.message : 'Dispute log failed');
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            Mark Sent
+                          </button>
+                        </div>
                       </div>
                       <pre
                         style={{
@@ -945,13 +1324,47 @@ export default function DashboardPage() {
                   )}
 
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18 }}>
+                    {detail.status === 'ready_to_approve' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="btn btn-primary"
+                        onClick={() => handleDecision('approve')}
+                      >
+                        Approve Matched
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busy}
-                      className="btn btn-primary"
+                      className={detail.status === 'ready_to_approve' ? 'btn btn-secondary' : 'btn btn-primary'}
                       onClick={() => handleDecision('override')}
                     >
                       Override &amp; Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || !clientId}
+                      className="btn btn-secondary"
+                      onClick={async () => {
+                        if (!clientId) return;
+                        setBusy(true);
+                        setErrorMsg(null);
+                        try {
+                          const r = await apiFetch<{ status: string; matchStatus: string }>(
+                            `/v1/invoices/${detail.id}/reconcile`,
+                            { method: 'POST' },
+                          );
+                          setStatusMsg(`Re-reconciled: ${r.status} (${r.matchStatus}).`);
+                          await refreshAll(clientId, detail.id);
+                        } catch (err) {
+                          setErrorMsg(err instanceof Error ? err.message : 'Re-reconcile failed');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Re-Reconcile
                     </button>
                     <button
                       type="button"
@@ -1226,10 +1639,10 @@ export default function DashboardPage() {
                       setBusy(true);
                       setErrorMsg(null);
                       try {
-                        const res = await apiFetch<{ authorizeUrl: string }>(
+                        const res = await apiFetch<{ url: string }>(
                           `/v1/qbo/connect-url?clientId=${clientId}`,
                         );
-                        window.location.href = res.authorizeUrl;
+                        window.location.href = res.url;
                       } catch (err) {
                         setErrorMsg(err instanceof Error ? err.message : 'QBO connect failed');
                       } finally {
@@ -1268,27 +1681,67 @@ export default function DashboardPage() {
               </div>
 
               <hr style={{ margin: '16px 0', borderColor: 'var(--border)' }} />
-              <h4 style={{ fontSize: '0.95rem', marginBottom: 8 }}>Tolerance Policy</h4>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+              <h4 style={{ fontSize: '0.95rem', marginBottom: 8 }}>Tolerance &amp; Approval Policy</h4>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
                 <label style={{ fontSize: '0.78rem' }}>
                   Price Tol (bps)
                   <input
                     type="number"
+                    min={0}
+                    max={5000}
                     value={priceTolBps}
                     onChange={(e) => setPriceTolBps(Number(e.target.value))}
-                    style={{ width: 80 }}
+                    style={{ width: 84, display: 'block' }}
                   />
                 </label>
                 <label style={{ fontSize: '0.78rem' }}>
-                  Qty Tol (bps)
+                  Max Shipping (bps)
                   <input
                     type="number"
-                    value={qtyTolBps}
-                    onChange={(e) => setQtyTolBps(Number(e.target.value))}
-                    style={{ width: 80 }}
+                    min={0}
+                    max={10000}
+                    value={maxShippingPctBps}
+                    onChange={(e) => setMaxShippingPctBps(Number(e.target.value))}
+                    style={{ width: 92, display: 'block' }}
                   />
                 </label>
               </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10, fontSize: '0.8rem' }}>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={allowShippingWithoutPo}
+                    onChange={(e) => setAllowShippingWithoutPo(e.target.checked)}
+                  />
+                  Allow shipping charges without PO line
+                </label>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={autoApproveMatched}
+                    onChange={(e) => setAutoApproveMatched(e.target.checked)}
+                  />
+                  Auto-approve clean 3-way matches
+                </label>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={requireSecondApprover}
+                    onChange={(e) => setRequireSecondApprover(e.target.checked)}
+                  />
+                  Require second approver (Maker-Checker)
+                </label>
+              </div>
+              <label style={{ display: 'block', fontSize: '0.78rem', marginBottom: 10 }}>
+                UOM Aliases (alias=canonical per line, e.g. pcs=each)
+                <textarea
+                  rows={2}
+                  value={uomAliasesText}
+                  onChange={(e) => setUomAliasesText(e.target.value)}
+                  placeholder="pcs=each&#10;box=case"
+                  style={{ width: '100%', marginTop: 4, fontSize: '0.78rem' }}
+                />
+              </label>
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -1298,14 +1751,28 @@ export default function DashboardPage() {
                   setBusy(true);
                   setErrorMsg(null);
                   try {
-                    await apiFetch(`/v1/policies?clientId=${clientId}`, {
+                    const uomAliases = uomAliasesText
+                      .split(/\r?\n/)
+                      .map((line) => line.trim())
+                      .filter(Boolean)
+                      .map((line) => {
+                        const [alias, canonical] = line.split('=').map((s) => s.trim());
+                        return alias && canonical ? { alias, canonicalUom: canonical } : null;
+                      })
+                      .filter((x): x is { alias: string; canonicalUom: string } => x !== null);
+                    await apiFetch('/v1/policies', {
                       method: 'PUT',
                       body: JSON.stringify({
+                        clientId,
                         maxPriceVarianceBps: priceTolBps,
-                        maxQtyVarianceBps: qtyTolBps,
+                        allowShippingWithoutPo,
+                        maxShippingPctOfSubtotal: maxShippingPctBps,
+                        autoApproveMatched,
+                        requireSecondApprover,
+                        uomAliases,
                       }),
                     });
-                    setStatusMsg('Reconciliation tolerance policy saved.');
+                    setStatusMsg('Reconciliation tolerance policy & aliases saved.');
                   } catch (err) {
                     setErrorMsg(err instanceof Error ? err.message : 'Save policy failed');
                   } finally {
@@ -1323,34 +1790,44 @@ export default function DashboardPage() {
                 Current Plan: <strong style={{ textTransform: 'uppercase' }}>{billingPlan}</strong>
                 {billingUsage && (
                   <span style={{ display: 'block', fontSize: '0.8rem', color: 'var(--muted)' }}>
-                    Status: {billingUsage.subscription_status} · Docs this month:{' '}
-                    {billingUsage.usage.docs_this_month} / {billingUsage.entitlements.docs_per_month}
+                    Status: {billingUsage.subscription_status} · Docs:{' '}
+                    {billingUsage.usage.docs_this_month} / {billingUsage.entitlements.docs_per_month} ·
+                    Clients: {billingUsage.usage.clients} / {billingUsage.entitlements.max_clients} ·
+                    Users: {billingUsage.usage.users} / {billingUsage.entitlements.max_users}
+                    {billingPlan === 'pilot' &&
+                      ` (Pilot: ${billingUsage.pilot_docs_used}/${billingUsage.pilot_docs_limit})`}
                   </span>
                 )}
               </p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    setErrorMsg(null);
-                    try {
-                      const res = await apiFetch<{ checkoutUrl: string }>('/v1/billing/checkout', {
-                        method: 'POST',
-                        body: JSON.stringify({ planCode: 'pro' }),
-                      });
-                      window.location.href = res.checkoutUrl;
-                    } catch (err) {
-                      setErrorMsg(err instanceof Error ? err.message : 'Checkout failed');
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  Upgrade to Pro
-                </button>
+                {(['starter', 'pro', 'enterprise'] as const).map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    className={tier === 'pro' ? 'btn btn-primary' : 'btn btn-secondary'}
+                    disabled={busy || billingPlan === tier}
+                    onClick={async () => {
+                      setBusy(true);
+                      setErrorMsg(null);
+                      try {
+                        const res = await apiFetch<{ checkoutUrl: string }>('/v1/billing/checkout', {
+                          method: 'POST',
+                          headers: totpCode.trim() ? { 'X-TOTP-Code': totpCode.trim() } : {},
+                          body: JSON.stringify({ planCode: tier }),
+                        });
+                        window.location.href = res.checkoutUrl;
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : 'Checkout failed');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {tier === 'starter' && 'Starter ($49/mo)'}
+                    {tier === 'pro' && 'Pro ($129/mo)'}
+                    {tier === 'enterprise' && 'Enterprise ($299/mo)'}
+                  </button>
+                ))}
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -1359,10 +1836,11 @@ export default function DashboardPage() {
                     setBusy(true);
                     setErrorMsg(null);
                     try {
-                      const res = await apiFetch<{ portalUrl: string }>('/v1/billing/portal', {
+                      const res = await apiFetch<{ link: string }>('/v1/billing/portal', {
                         method: 'POST',
+                        headers: totpCode.trim() ? { 'X-TOTP-Code': totpCode.trim() } : {},
                       });
-                      window.location.href = res.portalUrl;
+                      window.location.href = res.link;
                     } catch (err) {
                       setErrorMsg(err instanceof Error ? err.message : 'Portal failed');
                     } finally {
@@ -1390,7 +1868,7 @@ export default function DashboardPage() {
                       recoveryCodes: string[];
                     }>('/v1/auth/totp/enroll', { method: 'POST' });
                     setTotpEnrollData(res);
-                    setStatusMsg('TOTP secret generated. Add to your authenticator app.');
+                    setStatusMsg('TOTP secret generated. Add to your authenticator app and verify below.');
                   } catch (err) {
                     setErrorMsg(err instanceof Error ? err.message : 'TOTP enroll failed');
                   } finally {
@@ -1403,8 +1881,191 @@ export default function DashboardPage() {
               {totpEnrollData && (
                 <div style={{ marginTop: 10, fontSize: '0.78rem', wordBreak: 'break-all' }}>
                   <div>Secret: <code>{totpEnrollData.secret}</code></div>
-                  <div>Recovery: {totpEnrollData.recoveryCodes.join(', ')}</div>
+                  <div style={{ marginBottom: 8 }}>Recovery: {totpEnrollData.recoveryCodes.join(', ')}</div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      type="text"
+                      placeholder="6-digit code"
+                      maxLength={8}
+                      value={totpVerifyCode}
+                      onChange={(e) => setTotpVerifyCode(e.target.value)}
+                      style={{ width: 120 }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || !totpVerifyCode.trim()}
+                      onClick={async () => {
+                        setBusy(true);
+                        setErrorMsg(null);
+                        try {
+                          await apiFetch('/v1/auth/totp/verify', {
+                            method: 'POST',
+                            body: JSON.stringify({ code: totpVerifyCode.trim() }),
+                          });
+                          setTotpEnrollData(null);
+                          setTotpVerifyCode('');
+                          setMe((prev) =>
+                            prev ? { ...prev, user: { ...prev.user, totpEnabled: true } } : prev,
+                          );
+                          setStatusMsg('TOTP 2FA verified and activated!');
+                        } catch (err) {
+                          setErrorMsg(err instanceof Error ? err.message : 'TOTP verification failed');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Verify &amp; Activate
+                    </button>
+                  </div>
                 </div>
+              )}
+
+              {(me.user.role === 'owner' || me.user.role === 'admin') && (
+                <>
+                  <hr style={{ margin: '16px 0', borderColor: 'var(--border)' }} />
+                  <h4 style={{ fontSize: '0.95rem', marginBottom: 8 }}>Team &amp; Approvers</h4>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+                    <input
+                      type="text"
+                      placeholder="Full Name"
+                      value={inviteName}
+                      onChange={(e) => setInviteName(e.target.value)}
+                      style={{ flex: '1 1 110px', fontSize: '0.78rem' }}
+                    />
+                    <input
+                      type="email"
+                      placeholder="Email"
+                      value={inviteEmail}
+                      onChange={(e) => setInviteEmail(e.target.value)}
+                      style={{ flex: '1 1 140px', fontSize: '0.78rem' }}
+                    />
+                    <select
+                      value={inviteRole}
+                      onChange={(e) =>
+                        setInviteRole(
+                          e.target.value as 'bookkeeper' | 'reviewer' | 'read_only' | 'admin' | 'owner',
+                        )
+                      }
+                      style={{ fontSize: '0.78rem' }}
+                    >
+                      <option value="bookkeeper">Bookkeeper</option>
+                      <option value="reviewer">Reviewer</option>
+                      <option value="read_only">Read Only</option>
+                      <option value="admin">Admin</option>
+                      {me.user.role === 'owner' && <option value="owner">Owner</option>}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || !inviteEmail.trim() || !inviteName.trim()}
+                      onClick={async () => {
+                        setBusy(true);
+                        setErrorMsg(null);
+                        try {
+                          await apiFetch('/v1/team', {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              fullName: inviteName.trim(),
+                              email: inviteEmail.trim(),
+                              role: inviteRole,
+                            }),
+                          });
+                          setInviteEmail('');
+                          setInviteName('');
+                          const t = await apiFetch<{ members: TeamMember[] }>('/v1/team');
+                          setTeamMembers(t.members ?? []);
+                          setStatusMsg('Team invite sent.');
+                        } catch (err) {
+                          setErrorMsg(err instanceof Error ? err.message : 'Invite failed');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Invite
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: '0.78rem' }}>
+                    {teamMembers.map((m) => (
+                      <div
+                        key={m.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '6px 8px',
+                          background: 'var(--bg)',
+                          borderRadius: 6,
+                          border: '1px solid var(--border)',
+                        }}
+                      >
+                        <div>
+                          <strong>{m.full_name}</strong> ({m.email})
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <select
+                            aria-label={`Role for ${m.email}`}
+                            value={m.role}
+                            disabled={busy || m.user_id === me.user.id}
+                            onChange={async (e) => {
+                              const nextRole = e.target.value;
+                              setBusy(true);
+                              setErrorMsg(null);
+                              try {
+                                await apiFetch(`/v1/team/${m.id}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ role: nextRole }),
+                                });
+                                const t = await apiFetch<{ members: TeamMember[] }>('/v1/team');
+                                setTeamMembers(t.members ?? []);
+                                setStatusMsg(`Updated role for ${m.email}.`);
+                              } catch (err) {
+                                setErrorMsg(err instanceof Error ? err.message : 'Role update failed');
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            <option value="read_only">read_only</option>
+                            <option value="reviewer">reviewer</option>
+                            <option value="bookkeeper">bookkeeper</option>
+                            <option value="admin">admin</option>
+                            <option value="owner">owner</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                            disabled={busy || m.user_id === me.user.id}
+                            onClick={async () => {
+                              const nextStatus = m.status === 'active' ? 'disabled' : 'active';
+                              setBusy(true);
+                              setErrorMsg(null);
+                              try {
+                                await apiFetch(`/v1/team/${m.id}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ status: nextStatus }),
+                                });
+                                const t = await apiFetch<{ members: TeamMember[] }>('/v1/team');
+                                setTeamMembers(t.members ?? []);
+                                setStatusMsg(`Member ${m.email} is now ${nextStatus}.`);
+                              } catch (err) {
+                                setErrorMsg(err instanceof Error ? err.message : 'Status update failed');
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                          >
+                            {m.status === 'active' ? 'Disable' : 'Enable'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
               )}
             </article>
           </div>

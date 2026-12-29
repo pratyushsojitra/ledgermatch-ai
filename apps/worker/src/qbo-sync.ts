@@ -84,17 +84,25 @@ export async function processQboSyncJob(job: ClaimedJob, deps: QboSyncDeps): Pro
   // Automatic refresh-token rotation when near/past expiry
   if (new Date(conn.access_expires_at).getTime() <= Date.now() + 60_000) {
     const basic = Buffer.from(`${deps.qboClientId}:${deps.qboClientSecret}`).toString('base64');
-    const tokRes = await fetch('https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer', {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${basic}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
-        grant_type: 'refresh_token',
-        refresh_token: refreshToken,
-      }),
-    });
+    const tokController = new AbortController();
+    const tokTimer = setTimeout(() => tokController.abort(), 15_000);
+    let tokRes: Response;
+    try {
+      tokRes = await fetch('https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${basic}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        signal: tokController.signal,
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: refreshToken,
+        }),
+      });
+    } finally {
+      clearTimeout(tokTimer);
+    }
     if (!tokRes.ok) {
       throw new Error(`QBO_REFRESH_FAILED_${tokRes.status}`);
     }
@@ -161,15 +169,23 @@ export async function processQboSyncJob(job: ClaimedJob, deps: QboSyncDeps): Pro
     VendorRef: { name: inv.vendor_name || 'Vendor' },
   };
 
-  const res = await fetch(billUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify(billPayload),
-  });
+  const billController = new AbortController();
+  const billTimer = setTimeout(() => billController.abort(), 20_000);
+  let res: Response;
+  try {
+    res = await fetch(billUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      signal: billController.signal,
+      body: JSON.stringify(billPayload),
+    });
+  } finally {
+    clearTimeout(billTimer);
+  }
 
   if (res.status === 401 || res.status === 429 || res.status >= 500) {
     await withWorkerTenant(deps.pool, payload.tenantId, async (tx) => {

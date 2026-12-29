@@ -63,7 +63,7 @@ export async function registerIntegrationRoutes(
       clientId,
     );
     return reply.code(200).send({
-      connected: Boolean(conn),
+      connected: Boolean(conn && conn['connection_status'] === 'active'),
       connection: conn,
     });
   });
@@ -144,18 +144,26 @@ export async function registerIntegrationRoutes(
     }
 
     const basic = Buffer.from(`${deps.qboClientId}:${deps.qboClientSecret}`).toString('base64');
-    const tokRes = await fetch('https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer', {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${basic}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        code: query.code,
-        redirect_uri: deps.qboRedirectUri,
-      }),
-    });
+    const tokController = new AbortController();
+    const tokTimer = setTimeout(() => tokController.abort(), 15_000);
+    let tokRes: Response;
+    try {
+      tokRes = await fetch('https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer', {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${basic}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        signal: tokController.signal,
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: query.code,
+          redirect_uri: deps.qboRedirectUri,
+        }),
+      });
+    } finally {
+      clearTimeout(tokTimer);
+    }
     if (!tokRes.ok) {
       return reply.code(502).send({ error: 'QBO_TOKEN_EXCHANGE_FAILED' });
     }

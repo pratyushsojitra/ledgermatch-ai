@@ -30,6 +30,11 @@ const envSchema = z.object({
   GEMINI_EXTRACTION_MODEL: z.string().optional(),
   AI_ALLOW_FREE_TIER_IN_PROD: z.coerce.boolean().default(false),
 
+  EMAIL_PROVIDER: z.enum(['console', 'resend']).default('console'),
+  EMAIL_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().email().default('alerts@ledgermatch.local'),
+  SUPPORT_EMAIL: z.string().email().default('support@ledgermatch.app'),
+
   QBO_CLIENT_ID: z.string().optional(),
   QBO_CLIENT_SECRET: z.string().optional(),
   QBO_REDIRECT_URI: z.string().optional(),
@@ -59,6 +64,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       if (parsed.GEMINI_API_KEY && parsed.GEMINI_API_KEY.startsWith('AIzaSy_FREE')) {
         throw new Error('Free-tier AI keys are forbidden in production');
       }
+    }
+    if (parsed.EMAIL_PROVIDER === 'console') {
+      throw new Error('EMAIL_PROVIDER=console is forbidden in production (set EMAIL_PROVIDER=resend + EMAIL_API_KEY)');
+    }
+    if (parsed.EMAIL_PROVIDER === 'resend' && !parsed.EMAIL_API_KEY) {
+      throw new Error('EMAIL_API_KEY is required when EMAIL_PROVIDER=resend');
     }
   }
   return parsed;

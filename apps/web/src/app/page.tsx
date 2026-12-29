@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { BackendWarmup } from '../components/BackendWarmup';
 
 const jsonLd = {
   '@context': 'https://schema.org',
@@ -19,6 +20,7 @@ const jsonLd = {
 export default function LandingPage() {
   return (
     <>
+      <BackendWarmup />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
@@ -281,29 +283,29 @@ export default function LandingPage() {
 
             <div className="grid-3">
               <article className="card">
-                <h3>Solo / Pilot</h3>
+                <h3>Starter</h3>
                 <div style={{ fontSize: '2rem', fontWeight: 800, margin: '10px 0' }}>
                   $49<span style={{ fontSize: '0.95rem', color: 'var(--muted)' }}>/mo</span>
                 </div>
                 <p style={{ marginBottom: 18 }}>
-                  1 QuickBooks client entity, 500 documents/mo, 90-day credit rollover, full HITL
+                  Up to 5 QuickBooks client entities, 100 documents/mo, 5 team seats, full HITL
                   exception queue.
                 </p>
                 <Link href="/signup" className="btn btn-secondary" style={{ width: '100%' }}>
-                  Start Pilot
+                  Start 25-Doc Free Pilot
                 </Link>
               </article>
 
               <article className="card card-highlight">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h3>Bookkeeper Pro</h3>
+                  <h3>Pro</h3>
                   <span className="badge pill-ok">Most Popular</span>
                 </div>
                 <div style={{ fontSize: '2rem', fontWeight: 800, margin: '10px 0' }}>
                   $129<span style={{ fontSize: '0.95rem', color: 'var(--muted)' }}>/mo</span>
                 </div>
                 <p style={{ marginBottom: 18 }}>
-                  Up to 10 client QBO workspaces, 2,500 documents/mo, per-client email aliases,
+                  Up to 25 client QBO workspaces, 1,000 documents/mo, 20 seats, maker-checker 2FA &amp;
                   custom tolerance policies.
                 </p>
                 <Link href="/signup" className="btn btn-primary" style={{ width: '100%' }}>
@@ -312,13 +314,13 @@ export default function LandingPage() {
               </article>
 
               <article className="card">
-                <h3>Firm Growth</h3>
+                <h3>Enterprise</h3>
                 <div style={{ fontSize: '2rem', fontWeight: 800, margin: '10px 0' }}>
                   $299<span style={{ fontSize: '0.95rem', color: 'var(--muted)' }}>/mo</span>
                 </div>
                 <p style={{ marginBottom: 18 }}>
-                  25+ client entities, 7,500 documents/mo, role-based client scoping, priority
-                  support &amp; audit exports.
+                  Up to 500 client entities, 10,000 documents/mo, 200 seats, role-based client
+                  scoping &amp; CSV/audit exports.
                 </p>
                 <Link href="/signup" className="btn btn-secondary" style={{ width: '100%' }}>
                   Get Started
@@ -361,10 +363,13 @@ export default function LandingPage() {
           style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}
         >
           <span>© 2026 LedgerMatch. Built with Clean Architecture (Node.js + TypeScript + PostgreSQL 16).</span>
-          <div style={{ display: 'flex', gap: 20 }}>
+          <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
+            <Link href="/terms">Terms</Link>
+            <Link href="/privacy">Privacy</Link>
+            <Link href="/refund-policy">Refund Policy</Link>
+            <Link href="/contact">Contact</Link>
             <Link href="/login">Sign In</Link>
             <Link href="/signup">Sign Up</Link>
-            <a href="#security">Security</a>
           </div>
         </div>
       </footer>

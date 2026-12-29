@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 
 export interface ArtifactStore {
   putObject(key: string, body: Buffer, contentType: string): Promise<void>;
@@ -16,9 +16,16 @@ export class LocalArtifactStore implements ArtifactStore {
   }
 
   private resolveSafe(key: string): string {
+    if (!key || key.includes('\0')) {
+      throw new Error('INVALID_ARTIFACT_KEY');
+    }
     const clean = key.replace(/^\/+/, '');
+    if (!clean) {
+      throw new Error('INVALID_ARTIFACT_KEY');
+    }
     const target = resolve(this.baseDir, clean);
-    if (!target.startsWith(this.baseDir)) {
+    const baseWithSep = this.baseDir.endsWith(sep) ? this.baseDir : this.baseDir + sep;
+    if (!target.startsWith(baseWithSep)) {
       throw new Error('INVALID_ARTIFACT_KEY');
     }
     return target;

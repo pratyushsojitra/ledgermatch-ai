@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -454,5 +455,67 @@ describe('Hardening End-to-End Integration (real Postgres RLS)', () => {
     expect(r1.allowed).toBe(true);
     expect(r2.allowed).toBe(true);
     expect(r3.allowed).toBe(false);
+  });
+
+  it('8. upload-pdf rejects unknown clientId BEFORE storing artifact on disk', async () => {
+    const t = await ctx.seedTenant({ name: 'Orphan Upload Guard Tenant' });
+    const c = await ctx.seedClient(t.id);
+    const m = await ctx.seedUserMembership({
+      tenantId: t.id,
+      email: 'uploadguard@example.com',
+      role: 'owner',
+      passwordHash: await hashPasswordAsync('UploadGuard123!'),
+      clientIds: [c.id],
+    });
+    await ctx.adminPool.query(`UPDATE tenant_memberships SET email_verified_at = now() WHERE id = $1`, [m.membershipId]);
+
+    const isolatedDir = join(tmpdir(), `lm-orphan-guard-${Date.now()}`);
+    const isolatedArtifacts = new LocalArtifactStore(isolatedDir);
+    const app = await buildApiApp({
+      pool: ctx.asApp(),
+      jwtSecret: 'test_jwt_secret_key_at_least_32_characters_long',
+      webOrigin: 'http://localhost:3000',
+      nodeEnv: 'test',
+      encryptionKeyBase64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      artifacts: isolatedArtifacts,
+    });
+
+    try {
+      const loginRes = await app.inject({
+        method: 'POST',
+        url: '/v1/auth/login',
+        headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+        payload: JSON.stringify({ email: 'uploadguard@example.com', password: 'UploadGuard123!' }),
+      });
+      const sess = loginRes.cookies.find((ck) => ck.name === 'lm_session')!.value;
+      const csrf = loginRes.cookies.find((ck) => ck.name === 'lm_csrf')!.value;
+
+      const boundary = '----LedgerMatchBoundary';
+      const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj <<>> endobj\n%%EOF\n', 'utf8');
+      const multipartBody = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="test.pdf"\r\nContent-Type: application/pdf\r\n\r\n`),
+        pdfBytes,
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+
+      const bogusClientId = randomUUID();
+      const uploadRes = await app.inject({
+        method: 'POST',
+        url: `/v1/invoices/upload-pdf?clientId=${bogusClientId}`,
+        cookies: { lm_session: sess, lm_csrf: csrf },
+        headers: {
+          origin: 'http://localhost:3000',
+          'x-csrf-token': csrf,
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+        },
+        payload: multipartBody,
+      });
+
+      expect(uploadRes.statusCode).toBe(404);
+      expect(uploadRes.json().error).toBe('CLIENT_NOT_FOUND');
+      expect(existsSync(isolatedDir) ? readdirSync(isolatedDir) : []).toHaveLength(0);
+    } finally {
+      await app.close();
+    }
   });
 });

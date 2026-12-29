@@ -1,8 +1,12 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parseDecimalToMinorUnits } from '@ledgermatch/application';
 import {
   decryptSecret,
   encryptSecret,
+  LocalArtifactStore,
   validateUploadBuffer,
   verifyQboWebhookSignature,
 } from '../index.js';
@@ -45,5 +49,29 @@ describe('validateUploadBuffer', () => {
     const spoofed = validateUploadBuffer(Buffer.from('MZ\x90\x00not-a-pdf', 'ascii'));
     expect(spoofed.ok).toBe(false);
     expect(spoofed.reason).toBe('UNSUPPORTED_MAGIC_BYTES');
+  });
+});
+
+describe('LocalArtifactStore path traversal protection', () => {
+  it('blocks sibling-prefix directory traversal and NUL bytes', async () => {
+    const base = join(tmpdir(), `lm-art-${Date.now()}`);
+    const store = new LocalArtifactStore(base);
+    await expect(store.getObject(`../${base.split(/[/\\]/).pop()}-evil/secret.pdf`)).rejects.toThrow(
+      'INVALID_ARTIFACT_KEY',
+    );
+    await expect(store.getObject('../../etc/passwd')).rejects.toThrow('INVALID_ARTIFACT_KEY');
+    await expect(store.putObject('tenant/a\0b.pdf', Buffer.from('%PDF-1.4'))).rejects.toThrow(
+      'INVALID_ARTIFACT_KEY',
+    );
+  });
+});
+
+describe('parseDecimalToMinorUnits financial precision', () => {
+  it('parses valid grouped/large values cleanly and rejects malformed comma groupings', () => {
+    expect(parseDecimalToMinorUnits('$1,234.50', 2)).toBe(123450n);
+    expect(parseDecimalToMinorUnits('999999999999999.99', 2)).toBe(99999999999999999n);
+    expect(() => parseDecimalToMinorUnits('1,2.30', 2)).toThrow();
+    expect(() => parseDecimalToMinorUnits('12,,34', 2)).toThrow();
+    expect(() => parseDecimalToMinorUnits('1.005', 2)).toThrow();
   });
 });
