@@ -39,6 +39,9 @@ export interface BuildApiAppDeps {
   qboClientSecret?: string;
   qboRedirectUri?: string;
   qboVerifierToken?: string;
+  googleClientId?: string;
+  googleClientSecret?: string;
+  googleRedirectUri?: string;
   mailtrapSecret?: string;
   dodoSecret?: string;
   allowLegacySignedSessions?: boolean;
@@ -177,6 +180,10 @@ export async function buildApiApp(deps: BuildApiAppDeps): Promise<FastifyInstanc
     encryptionKeyVersion: deps.encryptionKeyVersion ?? process.env.TOKEN_ENCRYPTION_KEY_VERSION ?? 'v1',
     emailProvider: resolvedEmailProvider,
     requireAuth,
+    googleClientId: deps.googleClientId ?? process.env.GOOGLE_CLIENT_ID ?? '',
+    googleClientSecret: deps.googleClientSecret ?? process.env.GOOGLE_CLIENT_SECRET ?? '',
+    googleRedirectUri:
+      deps.googleRedirectUri ?? process.env.GOOGLE_REDIRECT_URI ?? `${webOrigin}/v1/auth/google/callback`,
   });
 
   await registerReconciliationRoutes(app, {

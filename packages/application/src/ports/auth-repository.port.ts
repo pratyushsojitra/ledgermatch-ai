@@ -7,8 +7,10 @@ export interface AuthMemberRecord {
   readonly passwordHash: string | null;
   readonly role: string;
   readonly status: string;
+  readonly emailVerifiedAt?: string | null;
   readonly failedLoginAttempts?: number;
   readonly lockedUntil?: string | null;
+  readonly googleSub?: string | null;
 }
 
 export interface CreatedWorkspaceResult {
@@ -46,12 +48,20 @@ export interface WorkspaceContextResult {
 
 export interface AuthRepositoryPort {
   findMemberByEmail(email: string): Promise<AuthMemberRecord | null>;
+  findMemberByGoogleSub(googleSub: string): Promise<AuthMemberRecord | null>;
   createTenantWorkspace(input: {
     firmName: string;
     fullName: string;
     email: string;
     passwordHash: string;
   }): Promise<CreatedWorkspaceResult>;
+  createGoogleWorkspace(input: {
+    firmName: string;
+    fullName: string;
+    email: string;
+    googleSub: string;
+  }): Promise<CreatedWorkspaceResult>;
+  linkGoogleAccount(membershipId: string, googleSub: string): Promise<void>;
   getWorkspaceContext(tenantId: string, membershipId: string): Promise<WorkspaceContextResult>;
   updatePasswordHash(membershipId: string, passwordHash: string): Promise<void>;
 }

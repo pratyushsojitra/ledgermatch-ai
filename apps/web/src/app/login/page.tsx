@@ -1,9 +1,21 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { GoogleAuthButton } from '../../components/GoogleAuthButton';
 import { apiFetch } from '../../lib/api';
+
+const OAUTH_ERRORS: Record<string, string> = {
+  google_cancelled: 'Google sign-in was cancelled.',
+  google_state_invalid: 'Google sign-in expired or failed security verification. Please try again.',
+  google_token_failed: 'Failed to exchange Google sign-in token. Please try again.',
+  google_userinfo_failed: 'Could not read your Google profile. Please try again.',
+  google_email_unverified: 'Your Google account email must be verified to sign in.',
+  verify_existing_account:
+    'An unverified password account already exists for this email. Sign in with your password or verify email first.',
+  account_disabled: 'This workspace membership is disabled.',
+};
 
 const DEMO_EMAIL = process.env.NEXT_PUBLIC_DEMO_EMAIL?.trim() ?? '';
 const DEMO_PASSWORD = process.env.NEXT_PUBLIC_DEMO_PASSWORD ?? '';
@@ -14,6 +26,14 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const code = new URLSearchParams(window.location.search).get('error');
+    if (code) {
+      setError(OAUTH_ERRORS[code] ?? 'Sign in failed');
+    }
+  }, []);
 
   async function submitCredentials(nextEmail: string, nextPassword: string) {
     setError(null);
@@ -57,6 +77,8 @@ export default function LoginPage() {
         </p>
 
         {error && <div className="error-box">{error}</div>}
+
+        <GoogleAuthButton />
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">

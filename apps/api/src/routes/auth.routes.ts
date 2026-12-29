@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
@@ -96,6 +96,43 @@ function clearSessionCookies(reply: FastifyReply, nodeEnv: string): void {
   reply.clearCookie('lm_csrf', { path: '/', secure: isProd });
 }
 
+const GOOGLE_OAUTH_COOKIE = 'lm_google_oauth';
+
+interface GoogleOAuthStatePayload {
+  state: string;
+  codeVerifier: string;
+  exp: number;
+}
+
+function signGoogleOAuthState(payload: GoogleOAuthStatePayload, secret: string): string {
+  const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = createHmac('sha256', secret).update(b64).digest('hex');
+  return `${b64}.${sig}`;
+}
+
+function verifyGoogleOAuthState(
+  raw: string | undefined,
+  secret: string,
+): GoogleOAuthStatePayload | null {
+  if (!raw) return null;
+  const parts = raw.split('.');
+  if (parts.length !== 2) return null;
+  const [b64, sigHex] = parts;
+  if (!b64 || !sigHex) return null;
+  const expectedHex = createHmac('sha256', secret).update(b64).digest('hex');
+  const a = Buffer.from(sigHex, 'utf8');
+  const b = Buffer.from(expectedHex, 'utf8');
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8')) as GoogleOAuthStatePayload;
+    if (!parsed.state || !parsed.codeVerifier || typeof parsed.exp !== 'number') return null;
+    if (Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export async function registerAuthRoutes(
   app: FastifyInstance,
   deps: {
@@ -108,6 +145,9 @@ export async function registerAuthRoutes(
     encryptionKeyVersion: string;
     emailProvider: EmailProvider;
     requireAuth: RequireAuthHandler;
+    googleClientId?: string;
+    googleClientSecret?: string;
+    googleRedirectUri?: string;
   },
 ) {
   const {
@@ -120,7 +160,175 @@ export async function registerAuthRoutes(
     encryptionKeyVersion,
     emailProvider,
     requireAuth,
+    googleClientId = '',
+    googleClientSecret = '',
+    googleRedirectUri = `${webOrigin}/v1/auth/google/callback`,
   } = deps;
+
+  const googleEnabled = Boolean(googleClientId && googleClientSecret);
+
+  app.get('/v1/auth/providers', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    return reply.code(200).send({ googleEnabled });
+  });
+
+  app.get('/v1/auth/google', async (_request, reply) => {
+    if (!googleEnabled) {
+      return reply.code(404).send({ error: 'GOOGLE_OAUTH_NOT_CONFIGURED' });
+    }
+    const state = randomBytes(24).toString('hex');
+    const codeVerifier = randomBytes(32).toString('base64url');
+    const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+    const signed = signGoogleOAuthState(
+      { state, codeVerifier, exp: Date.now() + 10 * 60_000 },
+      jwtSecret,
+    );
+
+    reply.setCookie(GOOGLE_OAUTH_COOKIE, signed, {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/v1/auth/google',
+      secure: nodeEnv === 'production',
+      maxAge: 600,
+    });
+
+    const params = new URLSearchParams({
+      client_id: googleClientId,
+      redirect_uri: googleRedirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+      prompt: 'select_account',
+    });
+    return reply.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+  });
+
+  app.get('/v1/auth/google/callback', async (request, reply) => {
+    reply.clearCookie(GOOGLE_OAUTH_COOKIE, {
+      path: '/v1/auth/google',
+      secure: nodeEnv === 'production',
+    });
+
+    if (!googleEnabled) {
+      return reply.code(404).send({ error: 'GOOGLE_OAUTH_NOT_CONFIGURED' });
+    }
+
+    const query = request.query as { code?: string; state?: string; error?: string };
+    if (query.error || !query.code || !query.state) {
+      return reply.redirect(`${webOrigin}/login?error=google_cancelled`);
+    }
+
+    const saved = verifyGoogleOAuthState(request.cookies[GOOGLE_OAUTH_COOKIE], jwtSecret);
+    if (!saved) {
+      return reply.redirect(`${webOrigin}/login?error=google_state_invalid`);
+    }
+    const sA = Buffer.from(query.state, 'utf8');
+    const sB = Buffer.from(saved.state, 'utf8');
+    if (sA.length !== sB.length || !timingSafeEqual(sA, sB)) {
+      return reply.redirect(`${webOrigin}/login?error=google_state_invalid`);
+    }
+
+    const tokController = new AbortController();
+    const tokTimer = setTimeout(() => tokController.abort(), 15_000);
+    let tokRes: Response;
+    try {
+      tokRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal: tokController.signal,
+        body: new URLSearchParams({
+          code: query.code,
+          client_id: googleClientId,
+          client_secret: googleClientSecret,
+          redirect_uri: googleRedirectUri,
+          grant_type: 'authorization_code',
+          code_verifier: saved.codeVerifier,
+        }),
+      });
+    } catch {
+      return reply.redirect(`${webOrigin}/login?error=google_token_failed`);
+    } finally {
+      clearTimeout(tokTimer);
+    }
+
+    if (!tokRes.ok) {
+      return reply.redirect(`${webOrigin}/login?error=google_token_failed`);
+    }
+    const tokens = (await tokRes.json()) as { access_token?: string };
+    if (!tokens.access_token) {
+      return reply.redirect(`${webOrigin}/login?error=google_token_failed`);
+    }
+
+    const infoController = new AbortController();
+    const infoTimer = setTimeout(() => infoController.abort(), 15_000);
+    let infoRes: Response;
+    try {
+      infoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+        headers: { Authorization: `Bearer ${tokens.access_token}` },
+        signal: infoController.signal,
+      });
+    } catch {
+      return reply.redirect(`${webOrigin}/login?error=google_userinfo_failed`);
+    } finally {
+      clearTimeout(infoTimer);
+    }
+    if (!infoRes.ok) {
+      return reply.redirect(`${webOrigin}/login?error=google_userinfo_failed`);
+    }
+
+    const userInfo = (await infoRes.json()) as {
+      sub?: string;
+      email?: string;
+      email_verified?: boolean;
+      name?: string;
+    };
+    const sub = userInfo.sub?.trim();
+    const email = userInfo.email?.trim().toLowerCase();
+    if (!sub || !email || userInfo.email_verified !== true) {
+      return reply.redirect(`${webOrigin}/login?error=google_email_unverified`);
+    }
+
+    let member = await authRepo.findMemberByGoogleSub(sub);
+    if (!member) {
+      const byEmail = await authRepo.findMemberByEmail(email);
+      if (byEmail) {
+        if (byEmail.status !== 'active') {
+          return reply.redirect(`${webOrigin}/login?error=account_disabled`);
+        }
+        // Prevent pre-account hijacking: only link Google sub if the existing email was already verified
+        if (!byEmail.emailVerifiedAt) {
+          return reply.redirect(`${webOrigin}/login?error=verify_existing_account`);
+        }
+        await authRepo.linkGoogleAccount(byEmail.id, sub);
+        member = byEmail;
+      } else {
+        const fullName = userInfo.name?.trim() || email.split('@')[0] || 'Workspace Owner';
+        const firmName = `${fullName}'s Workspace`;
+        await authRepo.createGoogleWorkspace({
+          firmName,
+          fullName,
+          email,
+          googleSub: sub,
+        });
+        member = await authRepo.findMemberByGoogleSub(sub);
+      }
+    }
+
+    if (!member || member.status !== 'active') {
+      return reply.redirect(`${webOrigin}/login?error=account_disabled`);
+    }
+
+    await pool.query(`SELECT auth_reset_login_attempts($1)`, [member.id]);
+    const { rawToken, sessionId } = await createServerSession(pool, {
+      userId: member.userId,
+      membershipId: member.id,
+      tenantId: member.tenantId,
+    });
+    setSessionCookies(reply, rawToken, sessionId, jwtSecret, nodeEnv);
+    return reply.redirect(`${webOrigin}/dashboard`);
+  });
 
   app.post(
     '/v1/auth/signup',

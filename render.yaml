@@ -93,6 +93,12 @@ services:
         sync: false
       - key: QBO_WEBHOOK_VERIFIER_TOKEN
         sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REDIRECT_URI
+        sync: false
       - key: MAILTRAP_WEBHOOK_SECRET
         sync: false
       - key: EMAIL_PROVIDER

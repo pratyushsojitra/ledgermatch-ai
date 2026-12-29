@@ -26,6 +26,9 @@ const app = await buildApiApp({
   trustProxy: cfg.TRUST_PROXY,
   encryptionKeyBase64: cfg.TOKEN_ENCRYPTION_KEY_BASE64,
   encryptionKeyVersion: cfg.TOKEN_ENCRYPTION_KEY_VERSION,
+  ...(cfg.GOOGLE_CLIENT_ID !== undefined ? { googleClientId: cfg.GOOGLE_CLIENT_ID } : {}),
+  ...(cfg.GOOGLE_CLIENT_SECRET !== undefined ? { googleClientSecret: cfg.GOOGLE_CLIENT_SECRET } : {}),
+  ...(cfg.GOOGLE_REDIRECT_URI !== undefined ? { googleRedirectUri: cfg.GOOGLE_REDIRECT_URI } : {}),
 });
 
 const port = Number(process.env.PORT ?? 4000);

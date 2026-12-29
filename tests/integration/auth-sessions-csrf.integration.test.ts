@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createIntegrationDb, type IntegrationContext } from './harness.js';
 import { hashPassword } from '../../apps/api/src/auth/password.js';
 import { signSessionToken } from '../../apps/api/src/auth/session.js';
@@ -233,5 +233,119 @@ describe('Items 1-3: Argon2id, DB-backed sessions, and real CSRF (real Postgres)
     expect(whRes.statusCode).toBe(401); // fails signature, NOT 403 CSRF
 
     await app.close();
+  }, 30_000);
+
+  it('Google OAuth PKCE: creates verified workspace, sets session cookies, and blocks unverified password pre-hijack', async () => {
+    const app = await buildApiApp({
+      pool: ctx.asApp(),
+      jwtSecret: 'test_jwt_secret_key_at_least_32_characters_long',
+      webOrigin: 'http://localhost:3000',
+      nodeEnv: 'test',
+      encryptionKeyBase64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      googleClientId: 'google-client-id-123',
+      googleClientSecret: 'google-client-secret-xyz',
+      googleRedirectUri: 'http://localhost:4000/v1/auth/google/callback',
+    });
+
+    try {
+      const prov = await app.inject({ method: 'GET', url: '/v1/auth/providers' });
+      expect(prov.statusCode).toBe(200);
+      expect(prov.json()).toEqual({ googleEnabled: true });
+
+      const startRes = await app.inject({ method: 'GET', url: '/v1/auth/google' });
+      expect(startRes.statusCode).toBe(302);
+      const loc = new URL(startRes.headers.location!);
+      expect(loc.hostname).toBe('accounts.google.com');
+      expect(loc.searchParams.get('code_challenge_method')).toBe('S256');
+      const state = loc.searchParams.get('state')!;
+      const oauthCookie = startRes.cookies.find((c) => c.name === 'lm_google_oauth')!;
+      expect(oauthCookie).toBeTruthy();
+
+      // Rejects tampered state
+      const badState = await app.inject({
+        method: 'GET',
+        url: `/v1/auth/google/callback?code=abc&state=tampered`,
+        cookies: { lm_google_oauth: oauthCookie.value },
+      });
+      expect(badState.statusCode).toBe(302);
+      expect(badState.headers.location).toContain('error=google_state_invalid');
+
+      // Valid callback for new Google user creates verified workspace + session
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+        const u = String(url);
+        if (u.includes('oauth2.googleapis.com/token')) {
+          return new Response(JSON.stringify({ access_token: 'goog-tok-1' }), { status: 200 });
+        }
+        if (u.includes('openidconnect.googleapis.com/v1/userinfo')) {
+          return new Response(
+            JSON.stringify({
+              sub: 'google-sub-999',
+              email: 'founder.oauth@example.com',
+              email_verified: true,
+              name: 'Founder OAuth',
+            }),
+            { status: 200 },
+          );
+        }
+        throw new Error(`Unexpected fetch ${u}`);
+      });
+
+      const cbRes = await app.inject({
+        method: 'GET',
+        url: `/v1/auth/google/callback?code=authcode1&state=${encodeURIComponent(state)}`,
+        cookies: { lm_google_oauth: oauthCookie.value },
+      });
+      expect(cbRes.statusCode).toBe(302);
+      expect(cbRes.headers.location).toBe('http://localhost:3000/dashboard');
+      const sessCookie = cbRes.cookies.find((c) => c.name === 'lm_session');
+      expect(sessCookie).toBeTruthy();
+
+      const me = await app.inject({
+        method: 'GET',
+        url: '/v1/auth/me',
+        cookies: { lm_session: sessCookie!.value },
+      });
+      expect(me.statusCode).toBe(200);
+      expect(me.json().user.email).toBe('founder.oauth@example.com');
+      expect(me.json().user.emailVerified).toBe(true);
+
+      // Unverified password account must NOT be silently hijacked by Google login
+      const unvTenant = await ctx.seedTenant({ name: 'Unverified Tenant' });
+      await ctx.seedUserMembership({
+        tenantId: unvTenant.id,
+        email: 'unverified.victim@example.com',
+        role: 'owner',
+        passwordHash: hashPassword('VictimPass123!'),
+      });
+      fetchSpy.mockImplementation(async (url) => {
+        const u = String(url);
+        if (u.includes('oauth2.googleapis.com/token')) {
+          return new Response(JSON.stringify({ access_token: 'goog-tok-2' }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            sub: 'google-sub-hijack',
+            email: 'unverified.victim@example.com',
+            email_verified: true,
+            name: 'Attacker',
+          }),
+          { status: 200 },
+        );
+      });
+      const start2 = await app.inject({ method: 'GET', url: '/v1/auth/google' });
+      const state2 = new URL(start2.headers.location!).searchParams.get('state')!;
+      const oauthCookie2 = start2.cookies.find((c) => c.name === 'lm_google_oauth')!;
+      const hijackRes = await app.inject({
+        method: 'GET',
+        url: `/v1/auth/google/callback?code=authcode2&state=${encodeURIComponent(state2)}`,
+        cookies: { lm_google_oauth: oauthCookie2.value },
+      });
+      expect(hijackRes.statusCode).toBe(302);
+      expect(hijackRes.headers.location).toContain('error=verify_existing_account');
+
+      fetchSpy.mockRestore();
+    } finally {
+      await app.close();
+    }
   }, 30_000);
 });

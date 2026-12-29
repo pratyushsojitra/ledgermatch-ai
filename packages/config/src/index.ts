@@ -39,6 +39,9 @@ const envSchema = z.object({
   QBO_CLIENT_SECRET: z.string().optional(),
   QBO_REDIRECT_URI: z.string().optional(),
   QBO_WEBHOOK_VERIFIER_TOKEN: z.string().optional(),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+  GOOGLE_REDIRECT_URI: z.string().optional(),
   MAILTRAP_WEBHOOK_SECRET: z.string().optional(),
   DODO_WEBHOOK_SECRET: z.string().optional(),
 

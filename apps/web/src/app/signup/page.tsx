@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { GoogleAuthButton } from '../../components/GoogleAuthButton';
 import { apiFetch } from '../../lib/api';
 
 export default function SignupPage() {
@@ -45,6 +46,8 @@ export default function SignupPage() {
         </p>
 
         {error && <div className="error-box">{error}</div>}
+
+        <GoogleAuthButton />
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
