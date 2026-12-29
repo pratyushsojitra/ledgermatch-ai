@@ -151,12 +151,18 @@ export async function registerAuthRoutes(
           `SELECT auth_create_email_verification($1, $2, $3, $4)`,
           [created.tenant.id, member.id, verifyHash, new Date(Date.now() + 24 * 3600_000)],
         );
-        await emailProvider.send({
-          to: member.email,
-          subject: 'Verify your LedgerMatch email',
-          text: `Verify your email with token: ${verifyToken}`,
-          token: verifyToken,
-        });
+        let emailSent = false;
+        try {
+          await emailProvider.send({
+            to: member.email,
+            subject: 'Verify your LedgerMatch email',
+            text: `Verify your email with token: ${verifyToken}`,
+            token: verifyToken,
+          });
+          emailSent = true;
+        } catch (mailErr) {
+          request.log.warn({ err: mailErr }, 'signup_verification_email_failed');
+        }
 
         const { rawToken, sessionId } = await createServerSession(pool, {
           userId: created.user.id,
@@ -165,7 +171,7 @@ export async function registerAuthRoutes(
         });
 
         setSessionCookies(reply, rawToken, sessionId, jwtSecret, nodeEnv);
-        return reply.code(201).send(created);
+        return reply.code(201).send({ ...created, emailSent });
       } catch (err) {
         if (err instanceof EmailAlreadyExistsError) {
           return reply.code(409).send({ error: 'EMAIL_ALREADY_EXISTS' });
@@ -269,12 +275,17 @@ export async function registerAuthRoutes(
       `SELECT auth_create_email_verification($1, $2, $3, $4)`,
       [session.tenantId, session.membershipId, verifyHash, new Date(Date.now() + 24 * 3600_000)],
     );
-    await emailProvider.send({
-      to: session.email,
-      subject: 'Verify your LedgerMatch email',
-      text: `Verify your email with token: ${verifyToken}`,
-      token: verifyToken,
-    });
+    try {
+      await emailProvider.send({
+        to: session.email,
+        subject: 'Verify your LedgerMatch email',
+        text: `Verify your email with token: ${verifyToken}`,
+        token: verifyToken,
+      });
+    } catch (mailErr) {
+      request.log.warn({ err: mailErr }, 'resend_verification_email_failed');
+      return reply.code(422).send({ error: 'EMAIL_DELIVERY_FAILED' });
+    }
     return reply.code(200).send({ ok: true });
   });
 
@@ -339,12 +350,16 @@ export async function registerAuthRoutes(
         `SELECT auth_create_password_reset($1, $2, $3, $4)`,
         [member.tenantId, member.id, resetHash, new Date(Date.now() + 3600_000)],
       );
-      await emailProvider.send({
-        to: member.email,
-        subject: 'Reset your LedgerMatch password',
-        text: `Reset your password with token: ${resetToken}`,
-        token: resetToken,
-      });
+      try {
+        await emailProvider.send({
+          to: member.email,
+          subject: 'Reset your LedgerMatch password',
+          text: `Reset your password with token: ${resetToken}`,
+          token: resetToken,
+        });
+      } catch (mailErr) {
+        request.log.warn({ err: mailErr }, 'forgot_password_email_failed');
+      }
     }
     return reply.code(200).send({ ok: true });
   });
