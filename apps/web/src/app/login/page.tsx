@@ -37,15 +37,28 @@ export default function LoginPage() {
 
   async function submitCredentials(nextEmail: string, nextPassword: string) {
     setError(null);
+    const trimmedEmail = nextEmail.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setError('Please enter a valid email address.');
+      return;
+    }
     setLoading(true);
     try {
-      await apiFetch('/v1/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email: nextEmail, password: nextPassword }),
-      });
+      const res = await apiFetch<{ emailVerified?: boolean; user?: { emailVerified?: boolean } }>(
+        '/v1/auth/login',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: trimmedEmail, password: nextPassword }),
+        },
+      );
+      const isVerified = res.emailVerified ?? res.user?.emailVerified ?? true;
+      if (!isVerified) {
+        router.push(`/verify-email?email=${encodeURIComponent(trimmedEmail)}`);
+        return;
+      }
       router.push('/dashboard');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign in failed');
+      setError(err instanceof Error ? err.message : 'Sign in failed. Please try again.');
     } finally {
       setLoading(false);
     }

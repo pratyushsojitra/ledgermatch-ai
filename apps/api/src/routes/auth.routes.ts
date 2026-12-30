@@ -379,10 +379,13 @@ export async function registerAuthRoutes(
         });
 
         setSessionCookies(reply, rawToken, sessionId, jwtSecret, nodeEnv);
-        return reply.code(201).send({ ...created, emailSent });
+        return reply.code(201).send({ ...created, emailSent, emailVerified: false });
       } catch (err) {
         if (err instanceof EmailAlreadyExistsError) {
-          return reply.code(409).send({ error: 'EMAIL_ALREADY_EXISTS' });
+          return reply.code(409).send({
+            error: 'EMAIL_ALREADY_EXISTS',
+            message: 'An account with this email already exists. Please sign in instead.',
+          });
         }
         throw err;
       }
@@ -405,27 +408,42 @@ export async function registerAuthRoutes(
         15 * 60_000,
       );
       if (!rl.allowed) {
-        return reply.code(429).send({ error: 'RATE_LIMITED' });
+        return reply.code(429).send({
+          error: 'RATE_LIMITED',
+          message: 'Too many login attempts. Please wait a few minutes and try again.',
+        });
       }
 
       const member = await authRepo.findMemberByEmail(input.email);
       if (!member || !member.passwordHash) {
         await verifyDummyPasswordAsync(input.password);
-        return reply.code(401).send({ error: 'INVALID_CREDENTIALS' });
+        return reply.code(401).send({
+          error: 'INVALID_CREDENTIALS',
+          message: 'Incorrect email or password. Please check your credentials and try again.',
+        });
       }
 
       if (member.lockedUntil && new Date(member.lockedUntil).getTime() > Date.now()) {
         await verifyDummyPasswordAsync(input.password);
-        return reply.code(401).send({ error: 'INVALID_CREDENTIALS' });
+        return reply.code(401).send({
+          error: 'INVALID_CREDENTIALS',
+          message: 'Incorrect email or password, or your account is temporarily locked.',
+        });
       }
 
       const { valid, needsRehash } = await verifyPasswordAsync(input.password, member.passwordHash);
       if (!valid) {
         await pool.query(`SELECT auth_record_failed_login($1)`, [member.id]);
-        return reply.code(401).send({ error: 'INVALID_CREDENTIALS' });
+        return reply.code(401).send({
+          error: 'INVALID_CREDENTIALS',
+          message: 'Incorrect email or password. Please check your credentials and try again.',
+        });
       }
       if (member.status !== 'active') {
-        return reply.code(403).send({ error: 'ACCOUNT_DISABLED' });
+        return reply.code(403).send({
+          error: 'ACCOUNT_DISABLED',
+          message: 'Your account has been disabled. Please contact your workspace administrator.',
+        });
       }
 
       await pool.query(`SELECT auth_reset_login_attempts($1)`, [member.id]);
@@ -444,10 +462,12 @@ export async function registerAuthRoutes(
       setSessionCookies(reply, rawToken, sessionId, jwtSecret, nodeEnv);
 
       return reply.code(200).send({
+        emailVerified: Boolean(member.emailVerifiedAt),
         user: {
           id: member.userId,
           email: member.email,
           fullName: member.fullName,
+          emailVerified: Boolean(member.emailVerifiedAt),
           role: member.role,
         },
         tenantId: member.tenantId,

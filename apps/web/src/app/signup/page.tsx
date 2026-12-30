@@ -18,15 +18,34 @@ export default function SignupPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setError('Please enter a valid work email address.');
+      return;
+    }
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
     setLoading(true);
     try {
-      await apiFetch('/v1/auth/signup', {
+      const res = await apiFetch<{ emailSent?: boolean; emailVerified?: boolean }>('/v1/auth/signup', {
         method: 'POST',
-        body: JSON.stringify({ fullName, firmName, email, password }),
+        body: JSON.stringify({
+          fullName: fullName.trim(),
+          firmName: firmName.trim(),
+          email: trimmedEmail,
+          password,
+        }),
       });
-      router.push('/dashboard');
+      if (res.emailVerified) {
+        router.push('/dashboard');
+      } else {
+        const sentParam = res.emailSent ? '1' : '0';
+        router.push(`/verify-email?email=${encodeURIComponent(trimmedEmail)}&sent=${sentParam}`);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Signup failed');
+      setError(err instanceof Error ? err.message : 'Signup failed. Please try again.');
     } finally {
       setLoading(false);
     }

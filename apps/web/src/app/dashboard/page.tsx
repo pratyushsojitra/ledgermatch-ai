@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { API_URL, apiFetch, getCsrfToken } from '../../lib/api';
+import { API_URL, apiFetch, extractApiError, getCsrfToken } from '../../lib/api';
 
 interface MeResponse {
   user: {
@@ -305,6 +305,10 @@ export default function DashboardPage() {
   useEffect(() => {
     apiFetch<MeResponse>('/v1/auth/me')
       .then(async (userRes) => {
+        if (userRes.user.emailVerified === false) {
+          router.replace(`/verify-email?email=${encodeURIComponent(userRes.user.email)}`);
+          return;
+        }
         setMe(userRes);
         const cid = userRes.clients[0]?.id;
         if (cid) {
@@ -443,8 +447,10 @@ export default function DashboardPage() {
         headers: csrf ? { 'X-CSRF-Token': csrf } : {},
         body: formData,
       });
-      const data = (await res.json()) as { invoiceId?: string; status?: string; error?: string };
-      if (!res.ok) throw new Error(data.error ?? 'PDF upload failed');
+      if (!res.ok) {
+        throw new Error(await extractApiError(res));
+      }
+      const data = (await res.json()) as { invoiceId?: string; status?: string };
 
       if (res.status === 202 && data.invoiceId) {
         setStatusMsg(`Queued ${file.name} for async extraction & reconciliation...`);

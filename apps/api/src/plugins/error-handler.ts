@@ -5,6 +5,20 @@ import { ZodError } from 'zod';
  * Global error & 404 handler.
  * Never leaks stack traces, SQL errors, or internal paths in responses.
  */
+function formatValidationMessage(issues: ZodError['issues']): string {
+  const first = issues[0];
+  if (!first) return 'Please check your input and try again.';
+  const field = first.path.join('.');
+  if (field === 'email') return 'Please enter a valid email address.';
+  if (field === 'password' || field === 'newPassword') {
+    return first.message || 'Password must be at least 8 characters long.';
+  }
+  if (field === 'token') return 'Please enter a valid verification or reset token.';
+  if (field === 'firmName') return 'Please enter your bookkeeping firm or company name.';
+  if (field === 'fullName') return 'Please enter your full name.';
+  return field ? `${field}: ${first.message}` : first.message;
+}
+
 export function registerErrorHandlers(app: FastifyInstance) {
   app.setNotFoundHandler((request, reply) => {
     return reply.code(404).send({
@@ -18,6 +32,7 @@ export function registerErrorHandlers(app: FastifyInstance) {
     if (error instanceof ZodError) {
       return reply.code(400).send({
         error: 'VALIDATION_ERROR',
+        message: formatValidationMessage(error.issues),
         issues: error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
         requestId: request.id,
       });
