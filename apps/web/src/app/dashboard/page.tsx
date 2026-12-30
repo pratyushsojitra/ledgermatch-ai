@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'rea
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { API_URL, apiFetch, extractApiError, getCsrfToken } from '../../lib/api';
+import { Spinner } from '../../components/Spinner';
 
 interface MeResponse {
   user: {
@@ -556,8 +557,13 @@ export default function DashboardPage() {
 
   if (loading || !me) {
     return (
-      <main className="auth-shell">
-        <p style={{ color: 'var(--muted)' }}>Loading LedgerMatch control plane...</p>
+      <main className="page-loader-shell">
+        <div className="page-loader-box">
+          <Spinner size={24} />
+          <p style={{ color: 'var(--muted)', fontSize: '0.92rem', fontWeight: 500 }}>
+            Loading LedgerMatch workspace...
+          </p>
+        </div>
       </main>
     );
   }
@@ -726,7 +732,7 @@ export default function DashboardPage() {
               disabled={busy || !clientId}
               className="btn btn-primary"
             >
-              {busy ? 'Running...' : '+ Run Live Demo'}
+              {busy ? <Spinner size={15} label="Running..." /> : '+ Run Live Demo'}
             </button>
           </div>
         </div>

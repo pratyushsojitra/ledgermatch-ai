@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { GoogleAuthButton } from '../../components/GoogleAuthButton';
+import { Spinner } from '../../components/Spinner';
 import { apiFetch } from '../../lib/api';
 
 export default function SignupPage() {
@@ -124,7 +125,7 @@ export default function SignupPage() {
             style={{ width: '100%', marginTop: 8 }}
             disabled={loading}
           >
-            {loading ? 'Creating workspace...' : 'Start Free Pilot'}
+            {loading ? <Spinner size={16} label="Creating workspace..." /> : 'Start Free Pilot'}
           </button>
         </form>
 

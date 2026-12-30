@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '../../lib/api';
+import { Spinner } from '../../components/Spinner';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
@@ -50,7 +51,7 @@ export default function ForgotPasswordPage() {
             onChange={(e) => setEmail(e.target.value)}
           />
           <button type="submit" disabled={busy} className="btn btn-primary">
-            {busy ? 'Sending...' : 'Send Reset Token'}
+            {busy ? <Spinner size={16} label="Sending..." /> : 'Send Reset Token'}
           </button>
         </form>
         <p style={{ marginTop: 16, fontSize: '0.88rem' }}>

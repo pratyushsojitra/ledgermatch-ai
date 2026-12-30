@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '../../lib/api';
+import { Spinner } from '../../components/Spinner';
 
 interface MeCheckResponse {
   user?: {
@@ -145,7 +146,7 @@ export default function VerifyEmailPage() {
             className="btn btn-primary"
             style={{ width: '100%' }}
           >
-            {busy ? 'Verifying...' : 'Verify Email & Continue'}
+            {busy ? <Spinner size={16} label="Verifying..." /> : 'Verify Email & Continue'}
           </button>
         </form>
 
@@ -158,7 +159,7 @@ export default function VerifyEmailPage() {
               className="btn btn-secondary"
               style={{ flex: 1 }}
             >
-              {resending ? 'Sending...' : 'Resend Verification'}
+              {resending ? <Spinner size={15} label="Sending..." /> : 'Resend Verification'}
             </button>
             <button
               type="button"

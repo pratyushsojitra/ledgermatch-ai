@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '../../lib/api';
+import { Spinner } from '../../components/Spinner';
 
 export default function ResetPasswordPage() {
   const [token, setToken] = useState('');
@@ -55,7 +56,7 @@ export default function ResetPasswordPage() {
               onChange={(e) => setNewPassword(e.target.value)}
             />
             <button type="submit" disabled={busy} className="btn btn-primary">
-              {busy ? 'Resetting...' : 'Reset Password'}
+              {busy ? <Spinner size={16} label="Resetting..." /> : 'Reset Password'}
             </button>
           </form>
         )}

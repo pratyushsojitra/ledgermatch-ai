@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { GoogleAuthButton } from '../../components/GoogleAuthButton';
+import { Spinner } from '../../components/Spinner';
 import { apiFetch } from '../../lib/api';
 
 const OAUTH_ERRORS: Record<string, string> = {
@@ -124,7 +125,7 @@ export default function LoginPage() {
             style={{ width: '100%', marginTop: 8 }}
             disabled={loading}
           >
-            {loading ? 'Signing in...' : 'Sign In'}
+            {loading ? <Spinner size={16} label="Signing in..." /> : 'Sign In'}
           </button>
         </form>
 
@@ -145,18 +146,16 @@ export default function LoginPage() {
               type="button"
               onClick={handleDemoLogin}
               disabled={loading}
+              className="btn btn-secondary"
               style={{
                 width: '100%',
-                padding: '9px 14px',
-                borderRadius: 8,
-                border: '1px solid var(--accent)',
-                background: 'rgba(16, 185, 129, 0.12)',
-                color: 'var(--accent)',
-                fontWeight: 600,
+                borderColor: 'var(--accent)',
+                color: '#065f46',
+                background: '#ecfdf5',
                 cursor: loading ? 'wait' : 'pointer',
               }}
             >
-              {loading ? 'Signing in...' : '1-Click Live Demo Sign In'}
+              {loading ? <Spinner size={15} label="Signing in..." /> : '1-Click Live Demo Sign In'}
             </button>
           </div>
         )}
