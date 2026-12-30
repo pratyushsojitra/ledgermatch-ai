@@ -19,7 +19,8 @@
     "test": "pnpm -r test",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "e2e:local": "node scripts/e2e-local.mjs",
-    "eval:smoke": "pnpm --filter @ledgermatch/evals test"
+    "eval:smoke": "pnpm --filter @ledgermatch/evals test",
+    "eval:benchmark": "tsx scripts/three-way-benchmark.ts"
   },
   "devDependencies": {
     "@typescript-eslint/parser": "^8.76.0",

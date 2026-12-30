@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { validateExtractionCompleteness, type ExtractedInvoiceDto } from '@ledgermatch/application';
+import { GeminiInvoiceExtractor } from './gemini-invoice-extractor.js';
 import {
   detectPromptInjection,
   sanitizeUntrustedDocumentText,
@@ -214,5 +215,107 @@ describe('Phase 2: Extraction completeness, grounding, injection defense, and sc
     );
     expect(res.injectionDetected).toBe(true);
     expect(res.grounded).toBe(false);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('normalizes uppercase documentType variants (TAX INVOICE, INVOICE) returned by Gemini instead of crashing Zod', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200,
+      ok: true,
+      text: async () =>
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      documentType: 'TAX INVOICE',
+                      vendorName: 'Acme Corp',
+                      invoiceNumber: 'INV-500',
+                      invoiceDate: '2026-11-10',
+                      dueDate: '2026-12-10',
+                      currency: 'USD',
+                      subtotalMinor: 10000,
+                      shippingMinor: 0,
+                      discountMinor: 0,
+                      taxMinor: 800,
+                      totalMinor: 10800,
+                      poReferences: ['PO-500'],
+                      lineItems: [
+                        {
+                          description: 'Valve',
+                          itemCode: 'V-1',
+                          quantity: '2',
+                          uom: 'EA',
+                          unitPriceMinor: 5000,
+                          lineTotalMinor: 10000,
+                          poNumber: 'PO-500',
+                          page: 1,
+                          bbox: null,
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 80 },
+        }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const extractor = new GeminiInvoiceExtractor({ apiKey: 'test-key', model: 'gemini-3.5-flash-lite' });
+    const out = await extractor.extractFromText({
+      pages: [{ pageNumber: 1, text: 'TAX INVOICE INV-500 PO-500 Total $108.00 Tax $8.00' }],
+      idempotencyKey: 'k-doctype-1',
+    });
+    expect(out.data.documentType).toBe('invoice');
+  });
+
+  it('grounds PO/invoice references when PDF parser concatenates adjacent label text without spaces, without allowing prefix collisions', () => {
+    const dto: ExtractedInvoiceDto = {
+      documentType: 'invoice',
+      vendorName: 'Redwood Timber & Mill',
+      invoiceNumber: 'INV-BM-018',
+      invoiceDate: '2026-11-18',
+      dueDate: '2026-12-18',
+      currency: 'EUR',
+      subtotalMinor: 36000,
+      taxMinor: 2880,
+      totalMinor: 38880,
+      poReferences: ['PO-BM-18'],
+      lineItems: [],
+    };
+    const concatenatedSource = [
+      'Invoice Number: INV-BM-018',
+      'PO Number: PO-BM-18Bill To: Apex Demo Client',
+      'Currency: EUR Subtotal: EUR 360.00 Tax (8%): EUR 28.80 Total Due (EUR): EUR 388.80',
+    ].join('\n');
+
+    const okRes = verifyExtractionGrounding(dto, concatenatedSource, 2);
+    expect(okRes.grounded).toBe(true);
+    expect(okRes.ungroundedFields).toEqual([]);
+
+    // Must STILL reject genuine prefix/code collisions (PO-BM-180 or PO-BM-18A)
+    const collisionA = verifyExtractionGrounding(
+      dto,
+      'Invoice Number: INV-BM-018\nPO Number: PO-BM-18A\nEUR 28.80 EUR 388.80',
+      2,
+    );
+    expect(collisionA.grounded).toBe(false);
+    expect(collisionA.ungroundedFields).toContain('poReference:PO-BM-18');
+
+    const collisionDigit = verifyExtractionGrounding(
+      dto,
+      'Invoice Number: INV-BM-018\nPO Number: PO-BM-180\nEUR 28.80 EUR 388.80',
+      2,
+    );
+    expect(collisionDigit.grounded).toBe(false);
+    expect(collisionDigit.ungroundedFields).toContain('poReference:PO-BM-18');
   });
 });

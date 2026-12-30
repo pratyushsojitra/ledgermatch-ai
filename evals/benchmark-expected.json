@@ -1,0 +1,1205 @@
+{
+  "generatedAt": "2026-12-30T04:36:52.594Z",
+  "policy": {
+    "maxPriceVarianceBps": 50,
+    "maxRoundingDeltaMinor": 2,
+    "allowOverbillQty": false,
+    "taxMode": "rate",
+    "expectedTaxRateBps": 800,
+    "taxToleranceMinor": 2
+  },
+  "totalCases": 54,
+  "cases": [
+    {
+      "id": "BM-01",
+      "category": "correct",
+      "layout": "classic_corporate",
+      "description": "Clean single-line match (classic corporate layout)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Acme Industrial Supply",
+        "invoiceNumber": "INV-BM-001",
+        "invoiceDate": "2026-11-01",
+        "currency": "USD",
+        "subtotalMinor": 50000,
+        "taxMinor": 4000,
+        "totalMinor": 54000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-02",
+      "category": "correct",
+      "layout": "modern_banner",
+      "description": "Clean match with UOM alias each -> EA (modern banner layout)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Northstar Fasteners Inc",
+        "invoiceNumber": "INV-BM-002",
+        "invoiceDate": "2026-11-02",
+        "currency": "USD",
+        "subtotalMinor": 30000,
+        "taxMinor": 2400,
+        "totalMinor": 32400,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-03",
+      "category": "correct",
+      "layout": "compact_receipt",
+      "description": "Partial billing on larger PO/GRN (first 10 of 20 received; later over-billed by BM-34)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Summit Packaging Co",
+        "invoiceNumber": "INV-BM-003",
+        "invoiceDate": "2026-11-03",
+        "currency": "USD",
+        "subtotalMinor": 25000,
+        "taxMinor": 2000,
+        "totalMinor": 27000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-04",
+      "category": "correct",
+      "layout": "multi_line_grid",
+      "description": "Two-line single-PO invoice with comma-formatted totals",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Cascade Hydraulics Ltd",
+        "invoiceNumber": "INV-BM-004",
+        "invoiceDate": "2026-11-04",
+        "currency": "USD",
+        "subtotalMinor": 120000,
+        "taxMinor": 9600,
+        "totalMinor": 129600,
+        "lineCount": 2
+      }
+    },
+    {
+      "id": "BM-05",
+      "category": "correct",
+      "layout": "two_page_terms",
+      "description": "Two-page PDF with boilerplate Terms page skipped pre-LLM",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "MetroLab Reagents LLC",
+        "invoiceNumber": "INV-BM-005",
+        "invoiceDate": "2026-11-05",
+        "currency": "USD",
+        "subtotalMinor": 60000,
+        "taxMinor": 4800,
+        "totalMinor": 64800,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-06",
+      "category": "correct",
+      "layout": "remittance_split",
+      "description": "Partial billing on 20-unit PO (bills 10 of 20; later over-billed by BM-35)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Pacific Office Systems",
+        "invoiceNumber": "INV-BM-006",
+        "invoiceDate": "2026-11-06",
+        "currency": "USD",
+        "subtotalMinor": 80000,
+        "taxMinor": 6400,
+        "totalMinor": 86400,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-07",
+      "category": "correct",
+      "layout": "modern_banner",
+      "description": "Clean USD invoice (modern_banner)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Atlas Steelworks Corp",
+        "invoiceNumber": "INV-BM-007",
+        "invoiceDate": "2026-11-07",
+        "currency": "USD",
+        "subtotalMinor": 16250,
+        "taxMinor": 1300,
+        "totalMinor": 17550,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-08",
+      "category": "correct",
+      "layout": "compact_receipt",
+      "description": "Clean USD invoice (compact_receipt)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Keystone Electrical Supply",
+        "invoiceNumber": "INV-BM-008",
+        "invoiceDate": "2026-11-08",
+        "currency": "USD",
+        "subtotalMinor": 21000,
+        "taxMinor": 1680,
+        "totalMinor": 22680,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-09",
+      "category": "correct",
+      "layout": "multi_line_grid",
+      "description": "Partial delivery/bill 8 of 15 (used by BM-36 overbill test)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Harbor Cold Chain LLC",
+        "invoiceNumber": "INV-BM-009",
+        "invoiceDate": "2026-11-09",
+        "currency": "USD",
+        "subtotalMinor": 32000,
+        "taxMinor": 2560,
+        "totalMinor": 34560,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-10",
+      "category": "correct",
+      "layout": "two_page_terms",
+      "description": "Within price tolerance (+0.40% <= 0.50% policy threshold)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Beacon Safety Gear Co",
+        "invoiceNumber": "INV-BM-010",
+        "invoiceDate": "2026-11-10",
+        "currency": "USD",
+        "subtotalMinor": 40160,
+        "taxMinor": 3213,
+        "totalMinor": 43373,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-11",
+      "category": "correct",
+      "layout": "remittance_split",
+      "description": "Clean USD invoice (remittance_split)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Redwood Timber & Mill",
+        "invoiceNumber": "INV-BM-011",
+        "invoiceDate": "2026-11-11",
+        "currency": "USD",
+        "subtotalMinor": 17000,
+        "taxMinor": 1360,
+        "totalMinor": 18360,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-12",
+      "category": "correct",
+      "layout": "classic_corporate",
+      "description": "Clean USD invoice (classic_corporate)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Vanguard Thermal Tech",
+        "invoiceNumber": "INV-BM-012",
+        "invoiceDate": "2026-11-12",
+        "currency": "USD",
+        "subtotalMinor": 22500,
+        "taxMinor": 1800,
+        "totalMinor": 24300,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-13",
+      "category": "correct",
+      "layout": "modern_banner",
+      "description": "Clean USD invoice (modern_banner)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Crescent Bearings Inc",
+        "invoiceNumber": "INV-BM-013",
+        "invoiceDate": "2026-11-13",
+        "currency": "USD",
+        "subtotalMinor": 28500,
+        "taxMinor": 2280,
+        "totalMinor": 30780,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-14",
+      "category": "correct",
+      "layout": "compact_receipt",
+      "description": "Clean USD invoice (compact_receipt)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Atlas Steelworks Corp",
+        "invoiceNumber": "INV-BM-014",
+        "invoiceDate": "2026-11-14",
+        "currency": "USD",
+        "subtotalMinor": 35000,
+        "taxMinor": 2800,
+        "totalMinor": 37800,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-15",
+      "category": "correct",
+      "layout": "multi_line_grid",
+      "description": "Multi-PO invoice (PO-BM-15A + PO-BM-15B)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Keystone Electrical Supply",
+        "invoiceNumber": "INV-BM-015",
+        "invoiceDate": "2026-11-15",
+        "currency": "USD",
+        "subtotalMinor": 45000,
+        "taxMinor": 3600,
+        "totalMinor": 48600,
+        "lineCount": 2
+      }
+    },
+    {
+      "id": "BM-16",
+      "category": "correct",
+      "layout": "two_page_terms",
+      "description": "Clean USD invoice (two_page_terms)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Harbor Cold Chain LLC",
+        "invoiceNumber": "INV-BM-016",
+        "invoiceDate": "2026-11-16",
+        "currency": "USD",
+        "subtotalMinor": 22000,
+        "taxMinor": 1760,
+        "totalMinor": 23760,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-17",
+      "category": "correct",
+      "layout": "remittance_split",
+      "description": "Clean USD invoice (remittance_split)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Beacon Safety Gear Co",
+        "invoiceNumber": "INV-BM-017",
+        "invoiceDate": "2026-11-17",
+        "currency": "USD",
+        "subtotalMinor": 28750,
+        "taxMinor": 2300,
+        "totalMinor": 31050,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-18",
+      "category": "correct",
+      "layout": "classic_corporate",
+      "description": "Clean EUR invoice (classic_corporate)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Redwood Timber & Mill",
+        "invoiceNumber": "INV-BM-018",
+        "invoiceDate": "2026-11-18",
+        "currency": "EUR",
+        "subtotalMinor": 36000,
+        "taxMinor": 2880,
+        "totalMinor": 38880,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-19",
+      "category": "correct",
+      "layout": "modern_banner",
+      "description": "Clean USD invoice (modern_banner)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Vanguard Thermal Tech",
+        "invoiceNumber": "INV-BM-019",
+        "invoiceDate": "2026-11-19",
+        "currency": "USD",
+        "subtotalMinor": 43750,
+        "taxMinor": 3500,
+        "totalMinor": 47250,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-20",
+      "category": "correct",
+      "layout": "compact_receipt",
+      "description": "Clean USD invoice (compact_receipt)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Crescent Bearings Inc",
+        "invoiceNumber": "INV-BM-020",
+        "invoiceDate": "2026-11-20",
+        "currency": "USD",
+        "subtotalMinor": 19500,
+        "taxMinor": 1560,
+        "totalMinor": 21060,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-21",
+      "category": "correct",
+      "layout": "multi_line_grid",
+      "description": "Multi-PO invoice (PO-BM-21A + PO-BM-21B)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Atlas Steelworks Corp",
+        "invoiceNumber": "INV-BM-021",
+        "invoiceDate": "2026-11-21",
+        "currency": "USD",
+        "subtotalMinor": 45000,
+        "taxMinor": 3600,
+        "totalMinor": 48600,
+        "lineCount": 2
+      }
+    },
+    {
+      "id": "BM-22",
+      "category": "correct",
+      "layout": "two_page_terms",
+      "description": "Clean USD invoice (two_page_terms)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Keystone Electrical Supply",
+        "invoiceNumber": "INV-BM-022",
+        "invoiceDate": "2026-11-22",
+        "currency": "USD",
+        "subtotalMinor": 35000,
+        "taxMinor": 2800,
+        "totalMinor": 37800,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-23",
+      "category": "correct",
+      "layout": "remittance_split",
+      "description": "Clean USD invoice (remittance_split)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Harbor Cold Chain LLC",
+        "invoiceNumber": "INV-BM-023",
+        "invoiceDate": "2026-11-23",
+        "currency": "USD",
+        "subtotalMinor": 43500,
+        "taxMinor": 3480,
+        "totalMinor": 46980,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-24",
+      "category": "correct",
+      "layout": "classic_corporate",
+      "description": "Clean USD invoice (classic_corporate)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Beacon Safety Gear Co",
+        "invoiceNumber": "INV-BM-024",
+        "invoiceDate": "2026-11-24",
+        "currency": "USD",
+        "subtotalMinor": 52500,
+        "taxMinor": 4200,
+        "totalMinor": 56700,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-25",
+      "category": "correct",
+      "layout": "modern_banner",
+      "description": "Clean EUR invoice (modern_banner)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Redwood Timber & Mill",
+        "invoiceNumber": "INV-BM-025",
+        "invoiceDate": "2026-11-25",
+        "currency": "EUR",
+        "subtotalMinor": 23250,
+        "taxMinor": 1860,
+        "totalMinor": 25110,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-26",
+      "category": "correct",
+      "layout": "compact_receipt",
+      "description": "Clean GBP invoice (compact_receipt)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Vanguard Thermal Tech",
+        "invoiceNumber": "INV-BM-026",
+        "invoiceDate": "2026-11-26",
+        "currency": "GBP",
+        "subtotalMinor": 32000,
+        "taxMinor": 2560,
+        "totalMinor": 34560,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-27",
+      "category": "correct",
+      "layout": "multi_line_grid",
+      "description": "Clean USD invoice (multi_line_grid)",
+      "expected": {
+        "status": "ready_to_approve",
+        "matchStatus": "matched",
+        "exceptionCodes": []
+      },
+      "groundTruth": {
+        "vendorName": "Crescent Bearings Inc",
+        "invoiceNumber": "INV-BM-027",
+        "invoiceDate": "2026-11-27",
+        "currency": "USD",
+        "subtotalMinor": 41250,
+        "taxMinor": 3300,
+        "totalMinor": 44550,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-28",
+      "category": "duplicate_charge",
+      "layout": "classic_corporate",
+      "description": "Exact SHA-256 PDF re-upload of BM-01",
+      "expected": {
+        "status": "duplicate",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "DUPLICATE_EXACT_SHA256"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "Acme Industrial Supply",
+        "invoiceNumber": "INV-BM-001",
+        "invoiceDate": "2026-11-01",
+        "currency": "USD",
+        "subtotalMinor": 50000,
+        "taxMinor": 4000,
+        "totalMinor": 54000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-29",
+      "category": "duplicate_charge",
+      "layout": "multi_line_grid",
+      "description": "Exact SHA-256 PDF re-upload of BM-04",
+      "expected": {
+        "status": "duplicate",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "DUPLICATE_EXACT_SHA256"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "Cascade Hydraulics Ltd",
+        "invoiceNumber": "INV-BM-004",
+        "invoiceDate": "2026-11-04",
+        "currency": "USD",
+        "subtotalMinor": 120000,
+        "taxMinor": 9600,
+        "totalMinor": 129600,
+        "lineCount": 2
+      }
+    },
+    {
+      "id": "BM-30",
+      "category": "duplicate_charge",
+      "layout": "two_page_terms",
+      "description": "Exact SHA-256 PDF re-upload of BM-05 (two-page PDF)",
+      "expected": {
+        "status": "duplicate",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "DUPLICATE_EXACT_SHA256"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "MetroLab Reagents LLC",
+        "invoiceNumber": "INV-BM-005",
+        "invoiceDate": "2026-11-05",
+        "currency": "USD",
+        "subtotalMinor": 60000,
+        "taxMinor": 4800,
+        "totalMinor": 64800,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-31",
+      "category": "duplicate_charge",
+      "layout": "compact_receipt",
+      "description": "Canonical fingerprint duplicate of BM-02 (re-rendered in compact_receipt layout + punctuation shift)",
+      "expected": {
+        "status": "duplicate",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "DUPLICATE_CANONICAL_FINGERPRINT"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "Northstar Fasteners Inc",
+        "invoiceNumber": "INV BM 002",
+        "invoiceDate": "2026-11-02",
+        "currency": "USD",
+        "subtotalMinor": 30000,
+        "taxMinor": 2400,
+        "totalMinor": 32400,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-32",
+      "category": "duplicate_charge",
+      "layout": "remittance_split",
+      "description": "Canonical fingerprint duplicate of BM-07 (re-rendered in remittance_split layout)",
+      "expected": {
+        "status": "duplicate",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "DUPLICATE_CANONICAL_FINGERPRINT"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "Atlas Steelworks Corp",
+        "invoiceNumber": "INV-BM-007",
+        "invoiceDate": "2026-11-07",
+        "currency": "USD",
+        "subtotalMinor": 16250,
+        "taxMinor": 1300,
+        "totalMinor": 17550,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-33",
+      "category": "duplicate_charge",
+      "layout": "classic_corporate",
+      "description": "Canonical fingerprint duplicate of BM-11 (re-rendered in classic_corporate layout)",
+      "expected": {
+        "status": "duplicate",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "DUPLICATE_CANONICAL_FINGERPRINT"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "Redwood Timber & Mill",
+        "invoiceNumber": "INVBM011",
+        "invoiceDate": "2026-11-11",
+        "currency": "USD",
+        "subtotalMinor": 17000,
+        "taxMinor": 1360,
+        "totalMinor": 18360,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-34",
+      "category": "duplicate_charge",
+      "layout": "modern_banner",
+      "description": "Double-billing same PO-BM-03 (already billed 10 of 20 by BM-03; tries to bill 15 more)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "QTY_OVER_ORDER",
+          "QTY_OVERBILL"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "Summit Packaging Co",
+        "invoiceNumber": "INV-BM-034-DUPPO",
+        "invoiceDate": "2026-11-14",
+        "currency": "USD",
+        "subtotalMinor": 37500,
+        "taxMinor": 3000,
+        "totalMinor": 40500,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-35",
+      "category": "duplicate_charge",
+      "layout": "two_page_terms",
+      "description": "Double-billing same PO-BM-06 (already billed 10 of 20 by BM-06; tries to bill 12 more)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "QTY_OVER_ORDER",
+          "QTY_OVERBILL"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "Pacific Office Systems",
+        "invoiceNumber": "INV-BM-035-DUPPO",
+        "invoiceDate": "2026-11-15",
+        "currency": "USD",
+        "subtotalMinor": 96000,
+        "taxMinor": 7680,
+        "totalMinor": 103680,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-36",
+      "category": "duplicate_charge",
+      "layout": "compact_receipt",
+      "description": "Double-billing same PO-BM-09 (already billed 8 of 15 by BM-09; tries to bill 10 more)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "QTY_OVER_ORDER",
+          "QTY_OVERBILL"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "Harbor Cold Chain LLC",
+        "invoiceNumber": "INV-BM-036-DUPPO",
+        "invoiceDate": "2026-11-16",
+        "currency": "USD",
+        "subtotalMinor": 40000,
+        "taxMinor": 3200,
+        "totalMinor": 43200,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-37",
+      "category": "price_variance",
+      "layout": "modern_banner",
+      "description": "Price variance (+1.00% over 0.50% limit)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "PRICE_VARIANCE"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "PriceTest Vendor 37 LLC",
+        "invoiceNumber": "INV-BM-037",
+        "invoiceDate": "2026-11-17",
+        "currency": "USD",
+        "subtotalMinor": 40400,
+        "taxMinor": 3232,
+        "totalMinor": 43632,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-38",
+      "category": "price_variance",
+      "layout": "compact_receipt",
+      "description": "Price variance (+5.00% price hike)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "PRICE_VARIANCE"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "PriceTest Vendor 38 LLC",
+        "invoiceNumber": "INV-BM-038",
+        "invoiceDate": "2026-11-18",
+        "currency": "USD",
+        "subtotalMinor": 52500,
+        "taxMinor": 4200,
+        "totalMinor": 56700,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-39",
+      "category": "price_variance",
+      "layout": "multi_line_grid",
+      "description": "Price variance (+12.50% price hike)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "PRICE_VARIANCE"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "PriceTest Vendor 39 LLC",
+        "invoiceNumber": "INV-BM-039",
+        "invoiceDate": "2026-11-19",
+        "currency": "USD",
+        "subtotalMinor": 45000,
+        "taxMinor": 3600,
+        "totalMinor": 48600,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-40",
+      "category": "price_variance",
+      "layout": "two_page_terms",
+      "description": "Price variance (+25.00% price hike)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "PRICE_VARIANCE"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "PriceTest Vendor 40 LLC",
+        "invoiceNumber": "INV-BM-040",
+        "invoiceDate": "2026-11-20",
+        "currency": "USD",
+        "subtotalMinor": 25000,
+        "taxMinor": 2000,
+        "totalMinor": 27000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-41",
+      "category": "price_variance",
+      "layout": "remittance_split",
+      "description": "Price variance (+6.00% on high-ticket item)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "PRICE_VARIANCE"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "PriceTest Vendor 41 LLC",
+        "invoiceNumber": "INV-BM-041",
+        "invoiceDate": "2026-11-21",
+        "currency": "USD",
+        "subtotalMinor": 106000,
+        "taxMinor": 8480,
+        "totalMinor": 114480,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-42",
+      "category": "price_variance",
+      "layout": "classic_corporate",
+      "description": "Price variance (+2.00% comma-formatted total)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "PRICE_VARIANCE"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "PriceTest Vendor 42 LLC",
+        "invoiceNumber": "INV-BM-042",
+        "invoiceDate": "2026-11-22",
+        "currency": "USD",
+        "subtotalMinor": 102000,
+        "taxMinor": 8160,
+        "totalMinor": 110160,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-43",
+      "category": "price_variance",
+      "layout": "modern_banner",
+      "description": "Price variance (+3.00% EUR price variance)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "PRICE_VARIANCE"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "PriceTest Vendor 43 LLC",
+        "invoiceNumber": "INV-BM-043",
+        "invoiceDate": "2026-11-23",
+        "currency": "EUR",
+        "subtotalMinor": 103000,
+        "taxMinor": 8240,
+        "totalMinor": 111240,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-44",
+      "category": "price_variance",
+      "layout": "two_page_terms",
+      "description": "Price variance (+4.17% price variance (2-page terms PDF))",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "PRICE_VARIANCE"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "PriceTest Vendor 44 LLC",
+        "invoiceNumber": "INV-BM-044",
+        "invoiceDate": "2026-11-24",
+        "currency": "USD",
+        "subtotalMinor": 50000,
+        "taxMinor": 4000,
+        "totalMinor": 54000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-45",
+      "category": "price_variance",
+      "layout": "multi_line_grid",
+      "description": "Price variance (+8.75% price variance)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "PRICE_VARIANCE"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "PriceTest Vendor 45 LLC",
+        "invoiceNumber": "INV-BM-045",
+        "invoiceDate": "2026-11-25",
+        "currency": "USD",
+        "subtotalMinor": 43500,
+        "taxMinor": 3480,
+        "totalMinor": 46980,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-46",
+      "category": "tax_mismatch",
+      "layout": "two_page_terms",
+      "description": "Tax mismatch (Billed 10% instead of 8%)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "TAX_MISMATCH"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "TaxTest Supplier 46 Co",
+        "invoiceNumber": "INV-BM-046",
+        "invoiceDate": "2026-11-16",
+        "currency": "USD",
+        "subtotalMinor": 80000,
+        "taxMinor": 8000,
+        "totalMinor": 88000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-47",
+      "category": "tax_mismatch",
+      "layout": "remittance_split",
+      "description": "Tax mismatch (Omitted 8% tax ($0.00 billed))",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "TAX_MISMATCH"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "TaxTest Supplier 47 Co",
+        "invoiceNumber": "INV-BM-047",
+        "invoiceDate": "2026-11-17",
+        "currency": "USD",
+        "subtotalMinor": 50000,
+        "taxMinor": 0,
+        "totalMinor": 50000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-48",
+      "category": "tax_mismatch",
+      "layout": "classic_corporate",
+      "description": "Tax mismatch (Billed 15% instead of 8%)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "TAX_MISMATCH"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "TaxTest Supplier 48 Co",
+        "invoiceNumber": "INV-BM-048",
+        "invoiceDate": "2026-11-18",
+        "currency": "USD",
+        "subtotalMinor": 100000,
+        "taxMinor": 15000,
+        "totalMinor": 115000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-49",
+      "category": "tax_mismatch",
+      "layout": "modern_banner",
+      "description": "Tax mismatch (Billed 5% instead of 8%)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "TAX_MISMATCH"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "TaxTest Supplier 49 Co",
+        "invoiceNumber": "INV-BM-049",
+        "invoiceDate": "2026-11-19",
+        "currency": "USD",
+        "subtotalMinor": 50000,
+        "taxMinor": 2500,
+        "totalMinor": 52500,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-50",
+      "category": "tax_mismatch",
+      "layout": "compact_receipt",
+      "description": "Tax mismatch (Tax overcharged by $1.00 ($81 vs $80))",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "TAX_MISMATCH"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "TaxTest Supplier 50 Co",
+        "invoiceNumber": "INV-BM-050",
+        "invoiceDate": "2026-11-20",
+        "currency": "USD",
+        "subtotalMinor": 100000,
+        "taxMinor": 8100,
+        "totalMinor": 108100,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-51",
+      "category": "tax_mismatch",
+      "layout": "multi_line_grid",
+      "description": "Tax mismatch (Tax overcharged by $0.25 ($16.25 vs $16.00))",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "TAX_MISMATCH"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "TaxTest Supplier 51 Co",
+        "invoiceNumber": "INV-BM-051",
+        "invoiceDate": "2026-11-21",
+        "currency": "USD",
+        "subtotalMinor": 20000,
+        "taxMinor": 1625,
+        "totalMinor": 21625,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-52",
+      "category": "tax_mismatch",
+      "layout": "two_page_terms",
+      "description": "Tax mismatch (18% VAT billed instead of 8%)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "TAX_MISMATCH"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "TaxTest Supplier 52 Co",
+        "invoiceNumber": "INV-BM-052",
+        "invoiceDate": "2026-11-22",
+        "currency": "USD",
+        "subtotalMinor": 100000,
+        "taxMinor": 18000,
+        "totalMinor": 118000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-53",
+      "category": "tax_mismatch",
+      "layout": "remittance_split",
+      "description": "Tax mismatch (EUR 20% VAT billed instead of 8%)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "TAX_MISMATCH"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "TaxTest Supplier 53 Co",
+        "invoiceNumber": "INV-BM-053",
+        "invoiceDate": "2026-11-23",
+        "currency": "EUR",
+        "subtotalMinor": 60000,
+        "taxMinor": 12000,
+        "totalMinor": 72000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "BM-54",
+      "category": "tax_mismatch",
+      "layout": "classic_corporate",
+      "description": "Tax mismatch (12% tax billed instead of 8%)",
+      "expected": {
+        "status": "needs_review",
+        "matchStatus": "exception",
+        "exceptionCodes": [
+          "TAX_MISMATCH"
+        ]
+      },
+      "groundTruth": {
+        "vendorName": "TaxTest Supplier 54 Co",
+        "invoiceNumber": "INV-BM-054",
+        "invoiceDate": "2026-11-24",
+        "currency": "USD",
+        "subtotalMinor": 5000,
+        "taxMinor": 600,
+        "totalMinor": 5600,
+        "lineCount": 1
+      }
+    }
+  ]
+}

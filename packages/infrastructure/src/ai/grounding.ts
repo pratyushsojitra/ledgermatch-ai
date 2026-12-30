@@ -222,22 +222,37 @@ function extractSourceMoneyValues(sourceText: string, minorExponent: number): Se
   return values;
 }
 
+function toCaseInsensitiveAsciiPattern(raw: string): string {
+  return [...raw]
+    .map((ch) => {
+      if (/[a-zA-Z]/.test(ch)) {
+        return `[${ch.toLowerCase()}${ch.toUpperCase()}]`;
+      }
+      return escapeRegExp(ch);
+    })
+    .join('');
+}
+
 function hasBoundedReference(sourceText: string, ref: string): boolean {
   const trimmed = stripInvisibleChars(ref).trim();
   if (!trimmed) return false;
   const cleanSource = stripInvisibleChars(sourceText);
 
+  // When a reference ends in a digit, PDF column concatenation can abut a TitleCase word
+  // like "PO-BM-18Bill To:" while blocking alphanumeric code extensions ("PO-BM-18A", "PO-BM-180", "PO-BM-18ab").
+  const rightBoundary = /\d$/.test(trimmed)
+    ? '(?:(?![A-Za-z0-9])|(?=[A-Z][a-z]))'
+    : '(?![A-Za-z0-9])';
+
   const exactBounded = new RegExp(
-    `(?<![A-Za-z0-9])${escapeRegExp(trimmed)}(?![A-Za-z0-9])`,
-    'i',
+    `(?<![A-Za-z0-9])${toCaseInsensitiveAsciiPattern(trimmed)}${rightBoundary}`,
   );
   if (exactBounded.test(cleanSource)) return true;
 
-  const parts = trimmed.split(/[\s-]+/).filter(Boolean).map(escapeRegExp);
+  const parts = trimmed.split(/[\s-]+/).filter(Boolean).map(toCaseInsensitiveAsciiPattern);
   if (parts.length > 1) {
     const flexBounded = new RegExp(
-      `(?<![A-Za-z0-9])${parts.join('[\\s-]?')}(?![A-Za-z0-9])`,
-      'i',
+      `(?<![A-Za-z0-9])${parts.join('[\\s-]?')}${rightBoundary}`,
     );
     return flexBounded.test(cleanSource);
   }

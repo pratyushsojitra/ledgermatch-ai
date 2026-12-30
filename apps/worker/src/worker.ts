@@ -511,39 +511,69 @@ export async function processReconcileJob(job: ClaimedJob, deps: WorkerDeps): Pr
   const visionPages = keptPages.filter((p) => p.requiresVision);
   const combinedText = textPages.map((p) => p.text).join('\n');
 
-  const textRes =
-    textPages.length > 0
-      ? await deps.extractor.extractFromText({
-          pages: textPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
-          idempotencyKey: `${payload.sha256Hex}:text`,
-        })
-      : null;
-
+  let textRes: { data: ExtractedInvoiceDto; meta: { model: string; inputTokens: number; outputTokens: number; costMicroUsd: number } } | null = null;
   const visionResults: Array<{ data: ExtractedInvoiceDto; meta: { model: string; inputTokens: number; outputTokens: number; costMicroUsd: number } }> = [];
   const visionOcrTexts: string[] = [];
-  const rasterizer = deps.rasterizePdfPage ?? rasterizePdfPageToJpegBase64;
-  if (visionPages.length > 0) {
-    for (const vp of visionPages.slice(0, 10)) {
-      const jpegBase64 = await rasterizer(pdfBuf, vp.pageNumber);
-      const vr = await deps.extractor.extractFromPageImage({
-        pageNumber: vp.pageNumber,
-        jpegBase64,
-        idempotencyKey: `${payload.sha256Hex}:p${vp.pageNumber}`,
-      });
-      visionResults.push(vr);
-      if (deps.visionOcrSecondPass) {
-        visionOcrTexts.push(await deps.visionOcrSecondPass(jpegBase64));
+
+  try {
+    textRes =
+      textPages.length > 0
+        ? await deps.extractor.extractFromText({
+            pages: textPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
+            idempotencyKey: `${payload.sha256Hex}:text`,
+          })
+        : null;
+
+    const rasterizer = deps.rasterizePdfPage ?? rasterizePdfPageToJpegBase64;
+    if (visionPages.length > 0) {
+      for (const vp of visionPages.slice(0, 10)) {
+        const jpegBase64 = await rasterizer(pdfBuf, vp.pageNumber);
+        const vr = await deps.extractor.extractFromPageImage({
+          pageNumber: vp.pageNumber,
+          jpegBase64,
+          idempotencyKey: `${payload.sha256Hex}:p${vp.pageNumber}`,
+        });
+        visionResults.push(vr);
+        if (deps.visionOcrSecondPass) {
+          visionOcrTexts.push(await deps.visionOcrSecondPass(jpegBase64));
+        }
       }
     }
-  }
 
-  if (!textRes && visionResults.length === 0) {
-    // Fallback if no rasterizer configured for scanned pages
-    const fallbackRes = await deps.extractor.extractFromText({
-      pages: keptPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
-      idempotencyKey: payload.sha256Hex,
-    });
-    visionResults.push(fallbackRes);
+    if (!textRes && visionResults.length === 0) {
+      // Fallback if no rasterizer configured for scanned pages
+      const fallbackRes = await deps.extractor.extractFromText({
+        pages: keptPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
+        idempotencyKey: payload.sha256Hex,
+      });
+      visionResults.push(fallbackRes);
+    }
+  } catch (extractErr) {
+    const errName = extractErr instanceof Error ? extractErr.name : '';
+    if (errName === 'ZodError' || (extractErr instanceof Error && extractErr.message.includes('invalid_enum_value'))) {
+      await withWorkerTenant(deps.pool, tenantId, async (tx) => {
+        await tx.query(
+          `UPDATE invoices SET status = 'needs_review', match_status = 'exception', updated_at = now() WHERE id = $1 AND tenant_id = $2`,
+          [payload.invoiceId, tenantId],
+        );
+        await recordException(tx, tenantId, preCheck.clientId, payload.invoiceId, 'EXTRACTION_INCOMPLETE', 'high', {
+          reason: 'Model output failed structured schema validation',
+          detail: extractErr instanceof Error ? extractErr.message.slice(0, 400) : String(extractErr),
+        });
+        await appendSystemAudit(
+          tx,
+          tenantId,
+          preCheck.clientId,
+          payload.invoiceId,
+          'system:worker',
+          'extraction_schema_invalid',
+          { status: 'extracting' },
+          { status: 'needs_review' },
+        );
+      });
+      return;
+    }
+    throw extractErr;
   }
 
   const merged = mergeExtractions(textRes, visionResults);
