@@ -1,0 +1,671 @@
+{
+  "summary": {
+    "runAt": "2026-12-30T05:06:31.187Z",
+    "modelUsed": "gemini:gemini-3.5-flash-lite",
+    "totalCases": 20,
+    "passed": 19,
+    "failed": 1,
+    "byLayout": [
+      {
+        "layout": "landscape_wide",
+        "passed": 6,
+        "total": 7
+      },
+      {
+        "layout": "letterhead_narrative",
+        "passed": 5,
+        "total": 5
+      },
+      {
+        "layout": "scanned_raster_pdf",
+        "passed": 4,
+        "total": 4
+      },
+      {
+        "layout": "multi_page_invoice_split",
+        "passed": 4,
+        "total": 4
+      }
+    ],
+    "avgProcessingTimeMs": 7533,
+    "totalInputTokens": 11644,
+    "totalOutputTokens": 5367,
+    "pipelineRecordedCostUsd": 0.003305,
+    "failures": [
+      {
+        "id": "HO-18",
+        "category": "tax_mismatch",
+        "description": "Tax mismatch (12% billed vs 8%) in landscape_wide",
+        "layout": "landscape_wide",
+        "expectedStatus": "needs_review",
+        "expectedMatchStatus": "exception",
+        "expectedExceptionCodes": [
+          "TAX_MISMATCH"
+        ],
+        "actualStatus": "extracting",
+        "actualMatchStatus": "not_started",
+        "actualExceptionCodes": [],
+        "passed": false,
+        "processingTimeMs": 30916,
+        "extractionMethod": null,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "pipelineCostMicroUsd": 0,
+        "extractedSnapshot": {
+          "vendorName": null,
+          "invoiceNumber": null,
+          "invoiceDate": null,
+          "currency": null,
+          "subtotalMinor": null,
+          "taxMinor": null,
+          "totalMinor": null,
+          "lineCount": 0
+        },
+        "errorMessage": "This operation was aborted"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "HO-01",
+      "category": "correct",
+      "description": "Clean landscape_wide layout invoice",
+      "layout": "landscape_wide",
+      "expectedStatus": "ready_to_approve",
+      "expectedMatchStatus": "matched",
+      "expectedExceptionCodes": [],
+      "actualStatus": "ready_to_approve",
+      "actualMatchStatus": "matched",
+      "actualExceptionCodes": [],
+      "passed": true,
+      "processingTimeMs": 10507,
+      "extractionMethod": "text",
+      "inputTokens": 409,
+      "outputTokens": 269,
+      "pipelineCostMicroUsd": 148,
+      "extractedSnapshot": {
+        "vendorName": "Vortex Precision Inc",
+        "invoiceNumber": "INV-HO-001",
+        "invoiceDate": "2026-12-01",
+        "currency": "USD",
+        "subtotalMinor": 60000,
+        "taxMinor": 4800,
+        "totalMinor": 64800,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-02",
+      "category": "correct",
+      "description": "Clean letterhead_narrative prose invoice",
+      "layout": "letterhead_narrative",
+      "expectedStatus": "ready_to_approve",
+      "expectedMatchStatus": "matched",
+      "expectedExceptionCodes": [],
+      "actualStatus": "ready_to_approve",
+      "actualMatchStatus": "matched",
+      "actualExceptionCodes": [],
+      "passed": true,
+      "processingTimeMs": 1808,
+      "extractionMethod": "text",
+      "inputTokens": 441,
+      "outputTokens": 270,
+      "pipelineCostMicroUsd": 152,
+      "extractedSnapshot": {
+        "vendorName": "Evergreen Packaging Co",
+        "invoiceNumber": "INV-HO-002",
+        "invoiceDate": "2026-12-02",
+        "currency": "USD",
+        "subtotalMinor": 60000,
+        "taxMinor": 4800,
+        "totalMinor": 64800,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-03",
+      "category": "correct",
+      "description": "Clean scanned_raster_pdf (image-only Vision extraction, 6 of 10 billed)",
+      "layout": "scanned_raster_pdf",
+      "expectedStatus": "ready_to_approve",
+      "expectedMatchStatus": "matched",
+      "expectedExceptionCodes": [],
+      "actualStatus": "ready_to_approve",
+      "actualMatchStatus": "matched",
+      "actualExceptionCodes": [],
+      "passed": true,
+      "processingTimeMs": 11649,
+      "extractionMethod": "vision",
+      "inputTokens": 1322,
+      "outputTokens": 282,
+      "pipelineCostMicroUsd": 245,
+      "extractedSnapshot": {
+        "vendorName": "Cobalt Bearings Ltd",
+        "invoiceNumber": "INV-HO-003",
+        "invoiceDate": "2026-12-03",
+        "currency": "USD",
+        "subtotalMinor": 30000,
+        "taxMinor": 2400,
+        "totalMinor": 32400,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-04",
+      "category": "correct",
+      "description": "Clean multi_page_invoice_split (line 1 on page 1, line 2 + totals on page 2)",
+      "layout": "multi_page_invoice_split",
+      "expectedStatus": "ready_to_approve",
+      "expectedMatchStatus": "matched",
+      "expectedExceptionCodes": [],
+      "actualStatus": "ready_to_approve",
+      "actualMatchStatus": "matched",
+      "actualExceptionCodes": [],
+      "passed": true,
+      "processingTimeMs": 9029,
+      "extractionMethod": "text",
+      "inputTokens": 518,
+      "outputTokens": 368,
+      "pipelineCostMicroUsd": 199,
+      "extractedSnapshot": {
+        "vendorName": "Solstice Valves Corp",
+        "invoiceNumber": "INV-HO-004",
+        "invoiceDate": "2026-12-04",
+        "currency": "USD",
+        "subtotalMinor": 50000,
+        "taxMinor": 4000,
+        "totalMinor": 54000,
+        "lineCount": 2
+      }
+    },
+    {
+      "id": "HO-05",
+      "category": "correct",
+      "description": "Multi-PO invoice in landscape_wide layout (PO-HO-05A + PO-HO-05B)",
+      "layout": "landscape_wide",
+      "expectedStatus": "ready_to_approve",
+      "expectedMatchStatus": "matched",
+      "expectedExceptionCodes": [],
+      "actualStatus": "ready_to_approve",
+      "actualMatchStatus": "matched",
+      "actualExceptionCodes": [],
+      "passed": true,
+      "processingTimeMs": 4746,
+      "extractionMethod": "text",
+      "inputTokens": 449,
+      "outputTokens": 382,
+      "pipelineCostMicroUsd": 197,
+      "extractedSnapshot": {
+        "vendorName": "Ironclad Fasteners LLC",
+        "invoiceNumber": "INV-HO-005",
+        "invoiceDate": "2026-12-05",
+        "currency": "USD",
+        "subtotalMinor": 50000,
+        "taxMinor": 4000,
+        "totalMinor": 54000,
+        "lineCount": 2
+      }
+    },
+    {
+      "id": "HO-06",
+      "category": "correct",
+      "description": "Clean letterhead_narrative invoice",
+      "layout": "letterhead_narrative",
+      "expectedStatus": "ready_to_approve",
+      "expectedMatchStatus": "matched",
+      "expectedExceptionCodes": [],
+      "actualStatus": "ready_to_approve",
+      "actualMatchStatus": "matched",
+      "actualExceptionCodes": [],
+      "passed": true,
+      "processingTimeMs": 9955,
+      "extractionMethod": "text",
+      "inputTokens": 439,
+      "outputTokens": 267,
+      "pipelineCostMicroUsd": 150,
+      "extractedSnapshot": {
+        "vendorName": "Boreal Logistics Supply",
+        "invoiceNumber": "INV-HO-006",
+        "invoiceDate": "2026-12-06",
+        "currency": "USD",
+        "subtotalMinor": 24000,
+        "taxMinor": 1920,
+        "totalMinor": 25920,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-07",
+      "category": "correct",
+      "description": "Clean scanned_raster_pdf (image-only Vision extraction)",
+      "layout": "scanned_raster_pdf",
+      "expectedStatus": "ready_to_approve",
+      "expectedMatchStatus": "matched",
+      "expectedExceptionCodes": [],
+      "actualStatus": "ready_to_approve",
+      "actualMatchStatus": "matched",
+      "actualExceptionCodes": [],
+      "passed": true,
+      "processingTimeMs": 9795,
+      "extractionMethod": "vision",
+      "inputTokens": 1322,
+      "outputTokens": 271,
+      "pipelineCostMicroUsd": 240,
+      "extractedSnapshot": {
+        "vendorName": "Granite Industrial Co",
+        "invoiceNumber": "INV-HO-007",
+        "invoiceDate": "2026-12-07",
+        "currency": "USD",
+        "subtotalMinor": 60000,
+        "taxMinor": 4800,
+        "totalMinor": 64800,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-08",
+      "category": "correct",
+      "description": "Clean multi_page_invoice_split EUR invoice",
+      "layout": "multi_page_invoice_split",
+      "expectedStatus": "ready_to_approve",
+      "expectedMatchStatus": "matched",
+      "expectedExceptionCodes": [],
+      "actualStatus": "ready_to_approve",
+      "actualMatchStatus": "matched",
+      "actualExceptionCodes": [],
+      "passed": true,
+      "processingTimeMs": 4935,
+      "extractionMethod": "text",
+      "inputTokens": 520,
+      "outputTokens": 365,
+      "pipelineCostMicroUsd": 198,
+      "extractedSnapshot": {
+        "vendorName": "Alpine Optics GmbH",
+        "invoiceNumber": "INV-HO-008",
+        "invoiceDate": "2026-12-08",
+        "currency": "EUR",
+        "subtotalMinor": 50000,
+        "taxMinor": 4000,
+        "totalMinor": 54000,
+        "lineCount": 2
+      }
+    },
+    {
+      "id": "HO-09",
+      "category": "correct",
+      "description": "Clean landscape_wide invoice with UOM alias boxes -> BOX",
+      "layout": "landscape_wide",
+      "expectedStatus": "ready_to_approve",
+      "expectedMatchStatus": "matched",
+      "expectedExceptionCodes": [],
+      "actualStatus": "ready_to_approve",
+      "actualMatchStatus": "matched",
+      "actualExceptionCodes": [],
+      "passed": true,
+      "processingTimeMs": 2544,
+      "extractionMethod": "text",
+      "inputTokens": 412,
+      "outputTokens": 271,
+      "pipelineCostMicroUsd": 149,
+      "extractedSnapshot": {
+        "vendorName": "Meridian Labware Inc",
+        "invoiceNumber": "INV-HO-009",
+        "invoiceDate": "2026-12-09",
+        "currency": "USD",
+        "subtotalMinor": 30000,
+        "taxMinor": 2400,
+        "totalMinor": 32400,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-10",
+      "category": "correct",
+      "description": "Clean letterhead_narrative invoice",
+      "layout": "letterhead_narrative",
+      "expectedStatus": "ready_to_approve",
+      "expectedMatchStatus": "matched",
+      "expectedExceptionCodes": [],
+      "actualStatus": "ready_to_approve",
+      "actualMatchStatus": "matched",
+      "actualExceptionCodes": [],
+      "passed": true,
+      "processingTimeMs": 7012,
+      "extractionMethod": "text",
+      "inputTokens": 440,
+      "outputTokens": 269,
+      "pipelineCostMicroUsd": 151,
+      "extractedSnapshot": {
+        "vendorName": "Orion Controls Ltd",
+        "invoiceNumber": "INV-HO-010",
+        "invoiceDate": "2026-12-10",
+        "currency": "USD",
+        "subtotalMinor": 48000,
+        "taxMinor": 3840,
+        "totalMinor": 51840,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-11",
+      "category": "duplicate_charge",
+      "description": "Exact SHA-256 duplicate of HO-01 (landscape_wide)",
+      "layout": "landscape_wide",
+      "expectedStatus": "duplicate",
+      "expectedMatchStatus": "exception",
+      "expectedExceptionCodes": [
+        "DUPLICATE_EXACT_SHA256"
+      ],
+      "actualStatus": "duplicate",
+      "actualMatchStatus": "exception",
+      "actualExceptionCodes": [
+        "DUPLICATE_EXACT_SHA256"
+      ],
+      "passed": true,
+      "processingTimeMs": 10,
+      "extractionMethod": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "pipelineCostMicroUsd": 0,
+      "extractedSnapshot": {
+        "vendorName": null,
+        "invoiceNumber": null,
+        "invoiceDate": null,
+        "currency": null,
+        "subtotalMinor": null,
+        "taxMinor": null,
+        "totalMinor": null,
+        "lineCount": 0
+      }
+    },
+    {
+      "id": "HO-12",
+      "category": "duplicate_charge",
+      "description": "Canonical fingerprint duplicate of HO-02 (re-formatted from narrative to landscape_wide)",
+      "layout": "landscape_wide",
+      "expectedStatus": "duplicate",
+      "expectedMatchStatus": "exception",
+      "expectedExceptionCodes": [
+        "DUPLICATE_CANONICAL_FINGERPRINT"
+      ],
+      "actualStatus": "duplicate",
+      "actualMatchStatus": "exception",
+      "actualExceptionCodes": [
+        "DUPLICATE_CANONICAL_FINGERPRINT"
+      ],
+      "passed": true,
+      "processingTimeMs": 6318,
+      "extractionMethod": "text",
+      "inputTokens": 409,
+      "outputTokens": 269,
+      "pipelineCostMicroUsd": 148,
+      "extractedSnapshot": {
+        "vendorName": "Evergreen Packaging Co",
+        "invoiceNumber": "INV HO 002",
+        "invoiceDate": "2026-12-02",
+        "currency": "USD",
+        "subtotalMinor": 60000,
+        "taxMinor": 4800,
+        "totalMinor": 64800,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-13",
+      "category": "duplicate_charge",
+      "description": "Double-billing PO-HO-03 (6 of 10 billed by scanned HO-03; HO-13 narrative bills 8 more)",
+      "layout": "letterhead_narrative",
+      "expectedStatus": "needs_review",
+      "expectedMatchStatus": "exception",
+      "expectedExceptionCodes": [
+        "QTY_OVERBILL",
+        "QTY_OVER_ORDER"
+      ],
+      "actualStatus": "needs_review",
+      "actualMatchStatus": "exception",
+      "actualExceptionCodes": [
+        "QTY_OVERBILL",
+        "QTY_OVER_ORDER"
+      ],
+      "passed": true,
+      "processingTimeMs": 2605,
+      "extractionMethod": "text",
+      "inputTokens": 443,
+      "outputTokens": 272,
+      "pipelineCostMicroUsd": 153,
+      "extractedSnapshot": {
+        "vendorName": "Cobalt Bearings Ltd",
+        "invoiceNumber": "INV-HO-013-DUPPO",
+        "invoiceDate": "2026-12-13",
+        "currency": "USD",
+        "subtotalMinor": 40000,
+        "taxMinor": 3200,
+        "totalMinor": 43200,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-14",
+      "category": "price_variance",
+      "description": "Price variance +10% in landscape_wide",
+      "layout": "landscape_wide",
+      "expectedStatus": "needs_review",
+      "expectedMatchStatus": "exception",
+      "expectedExceptionCodes": [
+        "PRICE_VARIANCE"
+      ],
+      "actualStatus": "needs_review",
+      "actualMatchStatus": "exception",
+      "actualExceptionCodes": [
+        "PRICE_VARIANCE"
+      ],
+      "passed": true,
+      "processingTimeMs": 1723,
+      "extractionMethod": "text",
+      "inputTokens": 407,
+      "outputTokens": 269,
+      "pipelineCostMicroUsd": 148,
+      "extractedSnapshot": {
+        "vendorName": "Kestrel Hydraulics Corp",
+        "invoiceNumber": "INV-HO-014",
+        "invoiceDate": "2026-12-14",
+        "currency": "USD",
+        "subtotalMinor": 22000,
+        "taxMinor": 1760,
+        "totalMinor": 23760,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-15",
+      "category": "price_variance",
+      "description": "Price variance +3% in letterhead_narrative",
+      "layout": "letterhead_narrative",
+      "expectedStatus": "needs_review",
+      "expectedMatchStatus": "exception",
+      "expectedExceptionCodes": [
+        "PRICE_VARIANCE"
+      ],
+      "actualStatus": "needs_review",
+      "actualMatchStatus": "exception",
+      "actualExceptionCodes": [
+        "PRICE_VARIANCE"
+      ],
+      "passed": true,
+      "processingTimeMs": 4992,
+      "extractionMethod": "text",
+      "inputTokens": 439,
+      "outputTokens": 268,
+      "pipelineCostMicroUsd": 151,
+      "extractedSnapshot": {
+        "vendorName": "Prairie Pumps Co",
+        "invoiceNumber": "INV-HO-015",
+        "invoiceDate": "2026-12-15",
+        "currency": "USD",
+        "subtotalMinor": 51500,
+        "taxMinor": 4120,
+        "totalMinor": 55620,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-16",
+      "category": "price_variance",
+      "description": "Price variance +10% in scanned_raster_pdf (image-only Vision)",
+      "layout": "scanned_raster_pdf",
+      "expectedStatus": "needs_review",
+      "expectedMatchStatus": "exception",
+      "expectedExceptionCodes": [
+        "PRICE_VARIANCE"
+      ],
+      "actualStatus": "needs_review",
+      "actualMatchStatus": "exception",
+      "actualExceptionCodes": [
+        "PRICE_VARIANCE"
+      ],
+      "passed": true,
+      "processingTimeMs": 9968,
+      "extractionMethod": "vision",
+      "inputTokens": 1322,
+      "outputTokens": 274,
+      "pipelineCostMicroUsd": 241,
+      "extractedSnapshot": {
+        "vendorName": "Delta Gaskets LLC",
+        "invoiceNumber": "INV-HO-016",
+        "invoiceDate": "2026-12-16",
+        "currency": "USD",
+        "subtotalMinor": 22000,
+        "taxMinor": 1760,
+        "totalMinor": 23760,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-17",
+      "category": "price_variance",
+      "description": "Price variance +10% on page 2 line in multi_page_invoice_split",
+      "layout": "multi_page_invoice_split",
+      "expectedStatus": "needs_review",
+      "expectedMatchStatus": "exception",
+      "expectedExceptionCodes": [
+        "PRICE_VARIANCE"
+      ],
+      "actualStatus": "needs_review",
+      "actualMatchStatus": "exception",
+      "actualExceptionCodes": [
+        "PRICE_VARIANCE"
+      ],
+      "passed": true,
+      "processingTimeMs": 7008,
+      "extractionMethod": "text",
+      "inputTokens": 515,
+      "outputTokens": 364,
+      "pipelineCostMicroUsd": 197,
+      "extractedSnapshot": {
+        "vendorName": "Vector Automation Inc",
+        "invoiceNumber": "INV-HO-017",
+        "invoiceDate": "2026-12-17",
+        "currency": "USD",
+        "subtotalMinor": 74000,
+        "taxMinor": 5920,
+        "totalMinor": 79920,
+        "lineCount": 2
+      }
+    },
+    {
+      "id": "HO-18",
+      "category": "tax_mismatch",
+      "description": "Tax mismatch (12% billed vs 8%) in landscape_wide",
+      "layout": "landscape_wide",
+      "expectedStatus": "needs_review",
+      "expectedMatchStatus": "exception",
+      "expectedExceptionCodes": [
+        "TAX_MISMATCH"
+      ],
+      "actualStatus": "extracting",
+      "actualMatchStatus": "not_started",
+      "actualExceptionCodes": [],
+      "passed": false,
+      "processingTimeMs": 30916,
+      "extractionMethod": null,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "pipelineCostMicroUsd": 0,
+      "extractedSnapshot": {
+        "vendorName": null,
+        "invoiceNumber": null,
+        "invoiceDate": null,
+        "currency": null,
+        "subtotalMinor": null,
+        "taxMinor": null,
+        "totalMinor": null,
+        "lineCount": 0
+      },
+      "errorMessage": "This operation was aborted"
+    },
+    {
+      "id": "HO-19",
+      "category": "tax_mismatch",
+      "description": "Tax mismatch (0% billed vs 8%) in scanned_raster_pdf (image-only Vision)",
+      "layout": "scanned_raster_pdf",
+      "expectedStatus": "needs_review",
+      "expectedMatchStatus": "exception",
+      "expectedExceptionCodes": [
+        "TAX_MISMATCH"
+      ],
+      "actualStatus": "needs_review",
+      "actualMatchStatus": "exception",
+      "actualExceptionCodes": [
+        "TAX_MISMATCH"
+      ],
+      "passed": true,
+      "processingTimeMs": 7545,
+      "extractionMethod": "vision",
+      "inputTokens": 1322,
+      "outputTokens": 273,
+      "pipelineCostMicroUsd": 241,
+      "extractedSnapshot": {
+        "vendorName": "Zenith Cabling Ltd",
+        "invoiceNumber": "INV-HO-019",
+        "invoiceDate": "2026-12-19",
+        "currency": "USD",
+        "subtotalMinor": 50000,
+        "taxMinor": 0,
+        "totalMinor": 50000,
+        "lineCount": 1
+      }
+    },
+    {
+      "id": "HO-20",
+      "category": "tax_mismatch",
+      "description": "Tax mismatch (15% billed vs 8%) in multi_page_invoice_split",
+      "layout": "multi_page_invoice_split",
+      "expectedStatus": "needs_review",
+      "expectedMatchStatus": "exception",
+      "expectedExceptionCodes": [
+        "TAX_MISMATCH"
+      ],
+      "actualStatus": "needs_review",
+      "actualMatchStatus": "exception",
+      "actualExceptionCodes": [
+        "TAX_MISMATCH"
+      ],
+      "passed": true,
+      "processingTimeMs": 7602,
+      "extractionMethod": "text",
+      "inputTokens": 515,
+      "outputTokens": 364,
+      "pipelineCostMicroUsd": 197,
+      "extractedSnapshot": {
+        "vendorName": "Titan Motors Supply",
+        "invoiceNumber": "INV-HO-020",
+        "invoiceDate": "2026-12-20",
+        "currency": "USD",
+        "subtotalMinor": 50000,
+        "taxMinor": 7500,
+        "totalMinor": 57500,
+        "lineCount": 2
+      }
+    }
+  ]
+}

@@ -206,7 +206,7 @@ export function parseMonetaryTokenToMinor(rawToken: string, minorExponent: numbe
 }
 
 const MONEY_TOKEN_RE =
-  /(?<![A-Za-z0-9_.,-])\(?\s*(?:[-+]?\s*(?:[$€£¥₹]|(?:USD|EUR|GBP|INR|JPY|CAD|AUD|CHF|SGD|AED|SAR|KWD|BHD|OMR)\b)\s*[-+]?|[-+])?\s*\d+(?:[.,]\d+)*\s*\)?(?![\d.,A-Za-z_-])/gi;
+  /(?<![A-Za-z0-9_.,-])\(?\s*(?:[-+]?\s*(?:[$€£¥₹]|(?:USD|EUR|GBP|INR|JPY|CAD|AUD|CHF|SGD|AED|SAR|KWD|BHD|OMR)\b)\s*[-+]?|[-+])?\s*\d+(?:[.,]\d+)*\s*\)?(?![\dA-Za-z_-]|[.,]\d)/gi;
 
 function extractSourceMoneyValues(sourceText: string, minorExponent: number): Set<bigint> {
   const clean = stripInvisibleChars(sourceText);

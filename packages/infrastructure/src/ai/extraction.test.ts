@@ -318,4 +318,52 @@ describe('Phase 2: Extraction completeness, grounding, injection defense, and sc
     expect(collisionDigit.grounded).toBe(false);
     expect(collisionDigit.ungroundedFields).toContain('poReference:PO-BM-18');
   });
+
+  it('grounds amounts followed by sentence punctuation ($48.00, / $648.00.) while preventing 48 from matching 48,000', () => {
+    const proseDto: ExtractedInvoiceDto = {
+      documentType: 'invoice',
+      vendorName: 'Evergreen Packaging Co',
+      invoiceNumber: 'INV-HO-002',
+      invoiceDate: '2026-12-02',
+      dueDate: '2027-01-02',
+      currency: 'USD',
+      subtotalMinor: 60000,
+      taxMinor: 4800,
+      totalMinor: 64800,
+      poReferences: ['PO-HO-02'],
+      lineItems: [],
+    };
+    const proseSource =
+      'Invoice INV-HO-002 for PO-HO-02: subtotal is $600.00, plus Sales Tax (8%) of $48.00, bringing final total to $648.00.';
+
+    const proseRes = verifyExtractionGrounding(proseDto, proseSource, 2);
+    expect(proseRes.grounded).toBe(true);
+    expect(proseRes.ungroundedFields).toEqual([]);
+
+    // Comma as thousands separator must stay part of the number: 48 ($48.00) must NOT match 48,000
+    const thousandsSource = 'Invoice INV-HO-002 PO-HO-02 Total due: $48,000.00 USD';
+    const mismatch48Dollars = verifyExtractionGrounding(
+      { ...proseDto, taxMinor: 0, totalMinor: 4800 },
+      thousandsSource,
+      2,
+    );
+    expect(mismatch48Dollars.grounded).toBe(false);
+    expect(mismatch48Dollars.ungroundedFields).toContain('totalMinor');
+
+    const mismatch48InNoDecThousands = verifyExtractionGrounding(
+      { ...proseDto, taxMinor: 0, totalMinor: 4800 },
+      'Invoice INV-HO-002 PO-HO-02 Total due: $48,000 USD',
+      2,
+    );
+    expect(mismatch48InNoDecThousands.grounded).toBe(false);
+    expect(mismatch48InNoDecThousands.ungroundedFields).toContain('totalMinor');
+
+    const mismatch48InJpy = verifyExtractionGrounding(
+      { ...proseDto, currency: 'JPY', taxMinor: 0, totalMinor: 48 },
+      'Invoice INV-HO-002 PO-HO-02 Total due: JPY 48,000',
+      0,
+    );
+    expect(mismatch48InJpy.grounded).toBe(false);
+    expect(mismatch48InJpy.ungroundedFields).toContain('totalMinor');
+  });
 });
