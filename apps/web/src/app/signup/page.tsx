@@ -77,7 +77,9 @@ export default function SignupPage() {
             <label htmlFor="fullName">Your Name</label>
             <input
               id="fullName"
+              name="fullName"
               type="text"
+              autoComplete="name"
               required
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
@@ -89,7 +91,9 @@ export default function SignupPage() {
             <label htmlFor="firmName">Bookkeeping Firm / Company</label>
             <input
               id="firmName"
+              name="firmName"
               type="text"
+              autoComplete="organization"
               required
               value={firmName}
               onChange={(e) => setFirmName(e.target.value)}
@@ -101,7 +105,9 @@ export default function SignupPage() {
             <label htmlFor="email">Work Email</label>
             <input
               id="email"
+              name="email"
               type="email"
+              autoComplete="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}

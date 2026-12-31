@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { API_URL, apiFetch, extractApiError, getCsrfToken } from '../../lib/api';
 import { BrandMarkSvg } from '../../components/Icons';
+import { PdfPreviewBox } from '../../components/PdfPreviewBox';
 import { Spinner } from '../../components/Spinner';
 
 interface MeResponse {
@@ -1222,16 +1223,9 @@ export default function DashboardPage() {
                     <strong style={{ fontSize: '0.86rem', display: 'block', marginBottom: 6 }}>
                       Source Invoice PDF Preview
                     </strong>
-                    <iframe
-                      title={`Invoice PDF ${detail.invoiceNumber ?? detail.id}`}
-                      src={`${API_URL}/v1/invoices/${detail.id}/pdf`}
-                      style={{
-                        width: '100%',
-                        height: 260,
-                        border: '1px solid var(--border)',
-                        borderRadius: 8,
-                        background: '#fff',
-                      }}
+                    <PdfPreviewBox
+                      invoiceId={detail.id}
+                      invoiceNumber={detail.invoiceNumber}
                     />
                   </div>
 
