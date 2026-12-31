@@ -1158,8 +1158,8 @@ export default function DashboardPage() {
                             <td>
                               <input
                                 type="text"
-                                defaultValue={line.quantity ?? '0'}
-                                style={{ width: 64, fontSize: '0.8rem' }}
+                                defaultValue={(line.quantity ?? '0').replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')}
+                                style={{ width: 82, fontSize: '0.8rem' }}
                                 onBlur={async (e) => {
                                   const nextQty = e.target.value.trim();
                                   if (!nextQty || nextQty === (line.quantity ?? '0') || !clientId) return;

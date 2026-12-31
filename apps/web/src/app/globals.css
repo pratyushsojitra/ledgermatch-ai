@@ -1372,11 +1372,33 @@ textarea {
   .nav-inner {
     grid-template-columns: auto auto;
     justify-content: space-between;
+    gap: 10px;
   }
   .nav-links {
     display: none;
   }
   .container {
-    padding: 0 18px;
+    padding: 0 16px;
+  }
+}
+
+@media (max-width: 540px) {
+  .container {
+    padding: 0 14px;
+  }
+  .brand {
+    font-size: 0.96rem;
+    gap: 7px;
+  }
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+  }
+  .nav-actions {
+    gap: 6px;
+  }
+  .nav-actions .btn {
+    padding: 7px 11px;
+    font-size: 0.78rem;
   }
 }
