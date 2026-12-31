@@ -921,7 +921,7 @@ export default function DashboardPage() {
               </div>
 
               {/* Master-Detail Reconciliation Split */}
-              <div className="grid-2" style={{ alignItems: 'start', gridTemplateColumns: '0.88fr 1.12fr' }}>
+              <div className="apple-split-grid">
                 <section className="apple-card">
                   <div className="apple-segmented">
                     {(['all', 'ready_to_approve', 'needs_review', 'approved', 'synced'] as const).map(

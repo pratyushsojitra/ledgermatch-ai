@@ -1697,6 +1697,13 @@ textarea {
   width: 100%;
 }
 
+.apple-split-grid {
+  display: grid;
+  grid-template-columns: 0.88fr 1.12fr;
+  gap: 20px;
+  align-items: start;
+}
+
 .apple-btn-primary {
   display: inline-flex;
   align-items: center;
@@ -1771,6 +1778,7 @@ textarea {
 }
 
 .apple-card {
+  min-width: 0;
   background: #ffffff;
   border-radius: 16px;
   border: 1px solid rgba(0, 0, 0, 0.06);
@@ -1948,8 +1956,15 @@ textarea {
     border-bottom: 1px solid rgba(0, 0, 0, 0.07);
   }
   .apple-stepper,
-  .apple-kpi-grid {
+  .apple-kpi-grid,
+  .apple-split-grid {
     grid-template-columns: 1fr;
+  }
+  .apple-topbar {
+    padding: 12px 16px;
+  }
+  .apple-content {
+    padding: 16px 14px 40px;
   }
 }
 
