@@ -1,6 +1,20 @@
 import Link from 'next/link';
 import { BackendWarmup } from '../components/BackendWarmup';
+import { FaqAccordion } from '../components/FaqAccordion';
+import {
+  ArrowRightIcon,
+  BrandMarkSvg,
+  CheckIcon,
+  CpuIcon,
+  DatabaseIcon,
+  FileSearchIcon,
+  LayersIcon,
+  LockIcon,
+  ShieldIcon,
+} from '../components/Icons';
 import { LandingProductDemo } from '../components/LandingProductDemo';
+import { ScrollPipelineSection } from '../components/ScrollPipelineSection';
+import { ScrollReveal } from '../components/ScrollReveal';
 
 const softwareJsonLd = {
   '@context': 'https://schema.org',
@@ -73,13 +87,15 @@ export default function LandingPage() {
       <header className="navbar">
         <div className="container nav-inner">
           <Link href="/" className="brand" aria-label="LedgerMatch Home">
-            <span className="brand-mark">LM</span>
+            <span className="brand-mark">
+              <BrandMarkSvg />
+            </span>
             <span>LedgerMatch</span>
           </Link>
 
           <nav className="nav-links" aria-label="Primary Navigation">
-            <a href="#product">Product</a>
-            <a href="#workflow">How It Works</a>
+            <a href="#workflow">Pipeline</a>
+            <a href="#product">Capabilities</a>
             <a href="#security">Security</a>
             <a href="#pricing">Pricing</a>
             <a href="#faq">FAQ</a>
@@ -90,40 +106,57 @@ export default function LandingPage() {
               Sign In
             </Link>
             <Link href="/signup" className="btn btn-primary">
-              Start Free Pilot
+              <span>Start Free Pilot</span>
+              <ArrowRightIcon />
             </Link>
           </div>
         </div>
       </header>
 
       <main>
-        {/* HERO */}
+        {/* HERO — Bytebase architectural precision + Ventriloc slow cadence */}
         <section className="hero">
           <div className="container hero-grid">
-            <div className="lm-fade-up">
-              <span className="badge">
+            <div>
+              <div className="hero-eyebrow lm-hero-rise">
                 <span className="lm-pulse-dot" />
-                <span>AI Extraction + Deterministic 3-Way AP Matching</span>
-              </span>
-              <h1>Reconcile Supplier Invoices Against POs &amp; Receipts in Seconds.</h1>
-              <p>
-                LedgerMatch AI sits between supplier PDFs and QuickBooks Online. Upload or email an
-                invoice, let AI extract every line with exact PDF evidence, and let deterministic
-                3-way matching catch price variances, over-billing, and duplicate bills before
-                human approval.
+                <span className="mono">AP CONTROL PLANE · ZERO-FLOAT ENGINE</span>
+              </div>
+
+              <h1 className="lm-hero-rise lm-delay-1">
+                Reconcile supplier invoices against{' '}
+                <span className="hero-accent">POs &amp; receipts</span> with deterministic proof.
+              </h1>
+
+              <p className="hero-lead lm-hero-rise lm-delay-2">
+                LedgerMatch sits cleanly between vendor PDFs and QuickBooks Online. AI extracts line
+                items with exact page evidence, while deterministic 3-way math catches price
+                variances, over-billing, and duplicate bills before human approval.
               </p>
-              <div className="hero-cta">
-                <Link href="/signup" className="btn btn-primary">
-                  Start 25-Doc Free Pilot
+
+              <div className="hero-cta lm-hero-rise lm-delay-3">
+                <Link href="/signup" className="btn btn-primary btn-lg">
+                  <span>Start 25-Doc Free Pilot</span>
+                  <ArrowRightIcon />
                 </Link>
-                <a href="#workflow" className="btn btn-secondary">
-                  See 4-Step Workflow
+                <a href="#workflow" className="btn btn-secondary btn-lg">
+                  Explore Scroll Pipeline
                 </a>
               </div>
-              <div className="hero-stats">
-                <span>✓ Exact BigInt minor-unit math</span>
-                <span>✓ SHA-256 duplicate bill guard</span>
-                <span>✓ 1-Click QuickBooks Bill sync</span>
+
+              <div className="hero-trust-row lm-hero-rise lm-delay-4">
+                <span>
+                  <CheckIcon />
+                  BigInt minor-unit math
+                </span>
+                <span>
+                  <CheckIcon />
+                  SHA-256 duplicate guard
+                </span>
+                <span>
+                  <CheckIcon />
+                  PostgreSQL 16 FORCE RLS
+                </span>
               </div>
             </div>
 
@@ -131,273 +164,361 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* WHAT THE PRODUCT DOES */}
-        <section id="product" className="section">
-          <div className="container">
-            <div className="section-header lm-fade-up">
-              <h2>OCR Extracts Text. LedgerMatch Reconciles Payables.</h2>
-              <p>
-                Bookkeeping firms and AP teams waste hours cross-checking PDFs, spreadsheets, and
-                goods receipts. LedgerMatch automates the verification and routes only real
-                exceptions to your team.
-              </p>
+        {/* ARCHITECTURAL SPEC BAR (Bytebase / Datashake crisp divider cells) */}
+        <div className="spec-strip">
+          <div className="container spec-strip-grid">
+            <div className="spec-cell">
+              <span className="mono spec-label">FINANCIAL PRECISION</span>
+              <strong>Exact BigInt Minor Units</strong>
             </div>
-
-            <div className="grid-3">
-              <article className="card lm-fade-up lm-delay-1">
-                <div className="card-icon">01</div>
-                <h3>Grounded PDF &amp; Scan Extraction</h3>
-                <p>
-                  Digital PDFs parse at zero model cost while scanned pages run through Vision AI.
-                  Every extracted total, tax, and PO number is deterministically verified against
-                  source text.
-                </p>
-              </article>
-
-              <article className="card lm-fade-up lm-delay-2">
-                <div className="card-icon">02</div>
-                <h3>True 3-Way PO + GRN Match</h3>
-                <p>
-                  Compares invoice lines against Purchase Orders and accepted Goods Receipts (GRNs)
-                  with UOM normalization, credit-note handling, and per-client price tolerances.
-                </p>
-              </article>
-
-              <article className="card lm-fade-up lm-delay-3">
-                <div className="card-icon">03</div>
-                <h3>Human-in-the-Loop QBO Sync</h3>
-                <p>
-                  No autonomous AI postings. Reviewers inspect side-by-side PDF evidence, enforce
-                  maker-checker 2FA rules, and sync approved bills to QuickBooks idempotently.
-                </p>
-              </article>
+            <div className="spec-cell">
+              <span className="mono spec-label">SECURITY GATE</span>
+              <strong>Fail-Closed Injection Defense</strong>
+            </div>
+            <div className="spec-cell">
+              <span className="mono spec-label">TENANT ISOLATION</span>
+              <strong>PostgreSQL 16 FORCE RLS</strong>
+            </div>
+            <div className="spec-cell">
+              <span className="mono spec-label">LEDGER WRITE</span>
+              <strong>Idempotent QuickBooks Sync</strong>
             </div>
           </div>
-        </section>
+        </div>
 
-        {/* DARK CONTRAST WORKFLOW (Drime-style dark section) */}
+        {/* COFRAME-INSPIRED SCROLL-LINKED PIPELINE */}
         <section id="workflow" className="section section-dark">
           <div className="container">
-            <div className="section-header">
-              <h2>How It Works: From Inbox to QuickBooks in 4 Steps</h2>
+            <ScrollReveal className="section-header">
+              <span className="section-tag mono">HOW IT WORKS · SCROLL PIPELINE</span>
+              <h2>From supplier inbox to QuickBooks in four verifiable stages.</h2>
               <p>
-                A clean, auditable pipeline built so your team always knows why an invoice passed or
-                why it was held.
+                Scroll through each stage to inspect how LedgerMatch grounds extractions, blocks
+                hostile PDFs, locks Purchase Order quantities, and posts idempotent QBO bills.
               </p>
-            </div>
+            </ScrollReveal>
 
-            <div className="grid-4">
-              <article className="card-dark">
-                <span className="demo-status-pill ok" style={{ marginBottom: 14, display: 'inline-block' }}>
-                  Step 1
-                </span>
-                <h3 style={{ marginBottom: 8 }}>Ingest PDF or Email</h3>
-                <p style={{ fontSize: '0.92rem' }}>
-                  Upload PDFs directly or forward supplier bills to each client&apos;s dedicated
-                  inbound alias like <code>ap-client@ingest.ledgermatch.app</code>.
-                </p>
-              </article>
+            <ScrollPipelineSection />
+          </div>
+        </section>
 
-              <article className="card-dark">
-                <span className="demo-status-pill neutral" style={{ marginBottom: 14, display: 'inline-block' }}>
-                  Step 2
-                </span>
-                <h3 style={{ marginBottom: 8 }}>Extract &amp; Ground</h3>
-                <p style={{ fontSize: '0.92rem' }}>
-                  Skips boilerplate Terms pages, blocks prompt-injection attempts fail-closed, and
-                  captures page + snippet evidence for every line.
-                </p>
-              </article>
+        {/* DATASHAKE-INSPIRED ARCHITECTURAL BENTO CAPABILITIES */}
+        <section id="product" className="section">
+          <div className="container">
+            <ScrollReveal className="section-header">
+              <span className="section-tag mono">CORE ENGINE</span>
+              <h2>OCR reads text. LedgerMatch protects your payables.</h2>
+              <p>
+                Bookkeeping firms and AP teams waste hours cross-checking PDFs, spreadsheets, and
+                goods receipts. Automate verification and surface only real exceptions.
+              </p>
+            </ScrollReveal>
 
-              <article className="card-dark">
-                <span className="demo-status-pill warn" style={{ marginBottom: 14, display: 'inline-block' }}>
-                  Step 3
-                </span>
-                <h3 style={{ marginBottom: 8 }}>3-Way Match Engine</h3>
-                <p style={{ fontSize: '0.92rem' }}>
-                  Checks <code>Subtotal + Tax + Shipping - Discount == Total</code> in exact minor
-                  units and locks PO rows to prevent parallel over-billing.
-                </p>
-              </article>
+            <div className="bento-grid">
+              <ScrollReveal delayMs={0}>
+                <article className="bento-card">
+                  <div className="bento-icon">
+                    <FileSearchIcon />
+                  </div>
+                  <span className="mono bento-meta">01 · EVIDENCE GROUNDED</span>
+                  <h3>Strict Numeric Boundary Extraction</h3>
+                  <p>
+                    Digital PDFs parse at zero model cost while scans run through Vision AI.
+                    Boundary validation guarantees <code>$48.00</code> never falsely matches{' '}
+                    <code>$48,000</code>, pinning every number to page text.
+                  </p>
+                </article>
+              </ScrollReveal>
 
-              <article className="card-dark">
-                <span className="demo-status-pill ok" style={{ marginBottom: 14, display: 'inline-block' }}>
-                  Step 4
-                </span>
-                <h3 style={{ marginBottom: 8 }}>Review &amp; Sync QBO</h3>
-                <p style={{ fontSize: '0.92rem' }}>
-                  Approve clean matches in one click, resolve price/qty exceptions inline, and sync
-                  bills to QuickBooks Online with Intuit idempotency.
-                </p>
-              </article>
+              <ScrollReveal delayMs={90}>
+                <article className="bento-card">
+                  <div className="bento-icon">
+                    <LayersIcon />
+                  </div>
+                  <span className="mono bento-meta">02 · DETERMINISTIC ENGINE</span>
+                  <h3>True 3-Way PO + GRN Matching</h3>
+                  <p>
+                    Reconciles line items against Purchase Orders and accepted Goods Receipts with
+                    UOM normalization, credit-note handling, and configurable price/rounding
+                    tolerances per client.
+                  </p>
+                </article>
+              </ScrollReveal>
+
+              <ScrollReveal delayMs={180}>
+                <article className="bento-card">
+                  <div className="bento-icon">
+                    <ShieldIcon />
+                  </div>
+                  <span className="mono bento-meta">03 · FAIL-CLOSED SECURITY</span>
+                  <h3>Prompt-Injection Quarantine</h3>
+                  <p>
+                    Supplier PDFs and OCR payloads are strictly isolated as untrusted input. Detected
+                    malicious instructions halt automated extraction immediately and route to manual
+                    review.
+                  </p>
+                </article>
+              </ScrollReveal>
+
+              <ScrollReveal delayMs={60}>
+                <article className="bento-card">
+                  <div className="bento-icon">
+                    <CpuIcon />
+                  </div>
+                  <span className="mono bento-meta">04 · EXACT ARITHMETIC</span>
+                  <h3>Zero-Float BigInt Currency Math</h3>
+                  <p>
+                    All calculations run in exact integer minor units across currency exponents
+                    (USD, EUR, JPY, KWD), checking <code>Subtotal + Tax + Shipping - Discount</code>{' '}
+                    without floating-point drift.
+                  </p>
+                </article>
+              </ScrollReveal>
+
+              <ScrollReveal delayMs={150}>
+                <article className="bento-card">
+                  <div className="bento-icon">
+                    <DatabaseIcon />
+                  </div>
+                  <span className="mono bento-meta">05 · CONCURRENCY SAFE</span>
+                  <h3>Row-Locked Parallel PO Protection</h3>
+                  <p>
+                    PostgreSQL <code>FOR UPDATE</code> transactions lock Purchase Order rows during
+                    matching so concurrent uploads and worker retries can never double-bill a PO.
+                  </p>
+                </article>
+              </ScrollReveal>
+
+              <ScrollReveal delayMs={240}>
+                <article className="bento-card">
+                  <div className="bento-icon">
+                    <LockIcon />
+                  </div>
+                  <span className="mono bento-meta">06 · HUMAN IN THE LOOP</span>
+                  <h3>Maker-Checker 2FA &amp; QBO Sync</h3>
+                  <p>
+                    No autonomous AI bill postings. Enforce two-person TOTP approval policies and
+                    sync verified bills to QuickBooks Online using Intuit&apos;s idempotent{' '}
+                    <code>requestid</code>.
+                  </p>
+                </article>
+              </ScrollReveal>
             </div>
           </div>
         </section>
 
-        {/* SECURITY & ARCHITECTURE */}
-        <section id="security" className="section">
+        {/* ENTERPRISE CONTROLS MATRIX (Structured Bytebase + Datashake contrast grid) */}
+        <section id="security" className="section section-muted">
           <div className="container">
-            <div className="section-header">
-              <h2>Enterprise Controls Built for Multi-Client Firms</h2>
+            <ScrollReveal className="section-header">
+              <span className="section-tag mono">MULTI-CLIENT GOVERNANCE</span>
+              <h2>Engineered for strict accounting &amp; audit standards.</h2>
               <p>
-                Engineered so a bookkeeper on Client A can never see Client B, and every financial
-                decision is provable.
+                Built so a bookkeeper assigned to Client A can never view Client B, and every
+                approval leaves verifiable proof.
               </p>
-            </div>
+            </ScrollReveal>
 
             <div className="grid-2">
-              <article className="card">
-                <h3>PostgreSQL 16 Force Row-Level Security</h3>
-                <p>
-                  Every tenant table enforces <code>FORCE ROW LEVEL SECURITY</code> plus{' '}
-                  <code>RESTRICTIVE</code> client-scope policies, Argon2id password hashing, and
-                  CSRF-protected DB-backed sessions.
-                </p>
-              </article>
+              <ScrollReveal delayMs={0}>
+                <article className="card">
+                  <span className="mono card-eyebrow">DATABASE ISOLATION</span>
+                  <h3>PostgreSQL 16 Force Row-Level Security</h3>
+                  <p>
+                    Every tenant table enforces <code>FORCE ROW LEVEL SECURITY</code> plus{' '}
+                    <code>RESTRICTIVE</code> client-scope policies, Argon2id password hashing, and
+                    CSRF-protected DB-backed sessions.
+                  </p>
+                </article>
+              </ScrollReveal>
 
-              <article className="card">
-                <h3>Zero-Float Financial Arithmetic</h3>
-                <p>
-                  All money and currency exponents (USD, JPY, KWD, EUR) run in exact{' '}
-                  <code>BigInt</code> minor units—never JavaScript floating-point numbers.
-                </p>
-              </article>
+              <ScrollReveal delayMs={100}>
+                <article className="card">
+                  <span className="mono card-eyebrow">CRYPTOGRAPHIC VAULT</span>
+                  <h3>AES-256-GCM Token Vault &amp; TOTP</h3>
+                  <p>
+                    QuickBooks OAuth tokens are encrypted with per-record 96-bit nonces and atomic
+                    refresh locking, plus optional TOTP 2FA step-up verification for bill approvals.
+                  </p>
+                </article>
+              </ScrollReveal>
 
-              <article className="card">
-                <h3>AES-256-GCM Token Vault &amp; TOTP</h3>
-                <p>
-                  QuickBooks OAuth tokens are encrypted with per-record 96-bit nonces and atomic
-                  refresh locking, plus optional TOTP 2FA step-up for approvals.
-                </p>
-              </article>
+              <ScrollReveal delayMs={160}>
+                <article className="card">
+                  <span className="mono card-eyebrow">IDEMPOTENT RELIABILITY</span>
+                  <h3>Safe Retries &amp; Duplicate Guards</h3>
+                  <p>
+                    SHA-256 document hashes, canonical vendor/invoice/date/total fingerprints, and
+                    transactional worker leases prevent duplicate extractions or QuickBooks posts.
+                  </p>
+                </article>
+              </ScrollReveal>
 
-              <article className="card">
-                <h3>Append-Only Audit Trail</h3>
-                <p>
-                  Every extraction, line edit, tolerance override, and QuickBooks sync writes an
-                  immutable audit record with actor, timestamp, and before/after diff.
-                </p>
-              </article>
+              <ScrollReveal delayMs={220}>
+                <article className="card">
+                  <span className="mono card-eyebrow">COMPLIANCE LOGS</span>
+                  <h3>Append-Only Audit Trail</h3>
+                  <p>
+                    Every AI extraction, human line adjustment, tolerance override, and QuickBooks
+                    sync writes an immutable audit log entry with actor, reason, and timestamp.
+                  </p>
+                </article>
+              </ScrollReveal>
             </div>
           </div>
         </section>
 
         {/* PRICING */}
-        <section id="pricing" className="section section-muted">
+        <section id="pricing" className="section">
           <div className="container">
-            <div className="section-header">
-              <h2>Simple, Transparent Pricing</h2>
+            <ScrollReveal className="section-header">
+              <span className="section-tag mono">PRICING</span>
+              <h2>Simple pricing scaled for bookkeeping firms.</h2>
               <p>Start with a free 25-document pilot. Upgrade only when your team is ready.</p>
-            </div>
+            </ScrollReveal>
 
             <div className="grid-3">
-              <article className="card">
-                <h3>Starter</h3>
-                <div style={{ fontSize: '2.1rem', fontWeight: 800, margin: '10px 0' }}>
-                  $49<span style={{ fontSize: '0.95rem', color: 'var(--muted)' }}>/mo</span>
-                </div>
-                <p style={{ marginBottom: 20 }}>
-                  Up to 5 QuickBooks client entities, 100 documents/mo, 5 team seats, full HITL
-                  exception queue.
-                </p>
-                <Link href="/signup" className="btn btn-secondary" style={{ width: '100%' }}>
-                  Start 25-Doc Free Pilot
-                </Link>
-              </article>
+              <ScrollReveal delayMs={0}>
+                <article className="card pricing-card">
+                  <div>
+                    <span className="mono card-eyebrow">STARTER</span>
+                    <div className="price-amount">
+                      $49<span>/mo</span>
+                    </div>
+                    <p className="pricing-desc">For boutique firms automating first AP workflows.</p>
+                    <ul className="pricing-list">
+                      <li>
+                        <CheckIcon />
+                        <span>Up to 5 QuickBooks client entities</span>
+                      </li>
+                      <li>
+                        <CheckIcon />
+                        <span>100 documents / month</span>
+                      </li>
+                      <li>
+                        <CheckIcon />
+                        <span>5 team seats &amp; HITL queue</span>
+                      </li>
+                      <li>
+                        <CheckIcon />
+                        <span>SHA-256 duplicate protection</span>
+                      </li>
+                    </ul>
+                  </div>
+                  <Link href="/signup" className="btn btn-secondary pricing-cta">
+                    Start 25-Doc Free Pilot
+                  </Link>
+                </article>
+              </ScrollReveal>
 
-              <article className="card card-highlight">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h3>Pro</h3>
-                  <span className="badge pill-ok">Most Popular</span>
-                </div>
-                <div style={{ fontSize: '2.1rem', fontWeight: 800, margin: '10px 0' }}>
-                  $129<span style={{ fontSize: '0.95rem', color: 'var(--muted)' }}>/mo</span>
-                </div>
-                <p style={{ marginBottom: 20 }}>
-                  Up to 25 client QBO workspaces, 1,000 documents/mo, 20 seats, maker-checker 2FA
-                  &amp; custom tolerance policies.
-                </p>
-                <Link href="/signup" className="btn btn-primary" style={{ width: '100%' }}>
-                  Create Firm Workspace
-                </Link>
-              </article>
+              <ScrollReveal delayMs={100}>
+                <article className="card pricing-card card-highlight">
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span className="mono card-eyebrow" style={{ color: 'var(--indigo)' }}>
+                        PRO · POPULAR
+                      </span>
+                      <span className="badge pill-ok">Recommended</span>
+                    </div>
+                    <div className="price-amount">
+                      $129<span>/mo</span>
+                    </div>
+                    <p className="pricing-desc">For growing multi-client CAS &amp; AP teams.</p>
+                    <ul className="pricing-list">
+                      <li>
+                        <CheckIcon />
+                        <span>Up to 25 client QBO workspaces</span>
+                      </li>
+                      <li>
+                        <CheckIcon />
+                        <span>1,000 documents / month</span>
+                      </li>
+                      <li>
+                        <CheckIcon />
+                        <span>20 team seats + maker-checker 2FA</span>
+                      </li>
+                      <li>
+                        <CheckIcon />
+                        <span>Custom tolerance &amp; UOM policies</span>
+                      </li>
+                    </ul>
+                  </div>
+                  <Link href="/signup" className="btn btn-primary pricing-cta">
+                    Create Firm Workspace
+                  </Link>
+                </article>
+              </ScrollReveal>
 
-              <article className="card">
-                <h3>Enterprise</h3>
-                <div style={{ fontSize: '2.1rem', fontWeight: 800, margin: '10px 0' }}>
-                  $299<span style={{ fontSize: '0.95rem', color: 'var(--muted)' }}>/mo</span>
-                </div>
-                <p style={{ marginBottom: 20 }}>
-                  Up to 500 client entities, 10,000 documents/mo, 200 seats, role-based client
-                  scoping &amp; CSV/audit exports.
-                </p>
-                <Link href="/signup" className="btn btn-secondary" style={{ width: '100%' }}>
-                  Get Started
-                </Link>
-              </article>
+              <ScrollReveal delayMs={200}>
+                <article className="card pricing-card">
+                  <div>
+                    <span className="mono card-eyebrow">ENTERPRISE</span>
+                    <div className="price-amount">
+                      $299<span>/mo</span>
+                    </div>
+                    <p className="pricing-desc">For high-volume multi-entity finance controllers.</p>
+                    <ul className="pricing-list">
+                      <li>
+                        <CheckIcon />
+                        <span>Up to 500 client entities</span>
+                      </li>
+                      <li>
+                        <CheckIcon />
+                        <span>10,000 documents / month</span>
+                      </li>
+                      <li>
+                        <CheckIcon />
+                        <span>200 team seats + client scoping</span>
+                      </li>
+                      <li>
+                        <CheckIcon />
+                        <span>Full CSV &amp; audit exports</span>
+                      </li>
+                    </ul>
+                  </div>
+                  <Link href="/signup" className="btn btn-secondary pricing-cta">
+                    Get Started
+                  </Link>
+                </article>
+              </ScrollReveal>
             </div>
           </div>
         </section>
 
         {/* FAQ */}
-        <section id="faq" className="section">
-          <div className="container">
-            <div className="section-header">
-              <h2>Frequently Asked Questions</h2>
-              <p>Everything finance &amp; bookkeeping teams ask before switching from manual checks.</p>
-            </div>
-            <div className="grid-2">
-              <article className="card">
-                <h3>What does LedgerMatch AI actually do?</h3>
-                <p>
-                  It automates 3-way AP invoice matching: extracting supplier PDF invoices, checking
-                  them against Purchase Orders and Goods Receipts, flagging variances, and syncing
-                  approved bills to QuickBooks Online.
-                </p>
-              </article>
-              <article className="card">
-                <h3>Does AI automatically post bills to QuickBooks?</h3>
-                <p>
-                  No. AI only extracts structured line items with page evidence. Deterministic code
-                  runs 3-way PO/receipt checks, and a human reviewer approves before QBO sync.
-                </p>
-              </article>
-              <article className="card">
-                <h3>How do you prevent duplicate QuickBooks bills?</h3>
-                <p>
-                  We check exact file SHA-256 hashes, canonical vendor + invoice number + date +
-                  total fingerprints, and Intuit&apos;s idempotent <code>requestid</code> on every
-                  bill write.
-                </p>
-              </article>
-              <article className="card">
-                <h3>Can we test it before connecting QuickBooks?</h3>
-                <p>
-                  Yes. Every workspace starts with a 25-document free pilot and a 1-click live demo
-                  dataset with sample POs, receipts, and an exception invoice.
-                </p>
-              </article>
-            </div>
+        <section id="faq" className="section section-muted">
+          <div className="container" style={{ maxWidth: 860 }}>
+            <ScrollReveal className="section-header">
+              <span className="section-tag mono">FAQ</span>
+              <h2>Questions finance &amp; engineering teams ask.</h2>
+            </ScrollReveal>
+
+            <FaqAccordion />
           </div>
         </section>
 
         {/* BOTTOM CTA */}
-        <section className="section section-dark" style={{ padding: '64px 0' }}>
+        <section className="section section-dark cta-band">
           <div className="container" style={{ textAlign: 'center', maxWidth: 680 }}>
-            <h2 style={{ fontSize: 'clamp(1.7rem, 3vw, 2.25rem)', letterSpacing: '-0.03em', marginBottom: 12 }}>
-              Ready to Automate 3-Way AP Matching?
-            </h2>
-            <p style={{ marginBottom: 24 }}>
-              Create your isolated firm workspace in 30 seconds and run your first 25 invoices free.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <Link href="/signup" className="btn btn-light">
-                Start Free Pilot
-              </Link>
-              <Link href="/login" className="btn btn-secondary" style={{ background: 'transparent', color: '#ffffff', borderColor: '#3f3f46' }}>
-                Sign In to Workspace
-              </Link>
-            </div>
+            <ScrollReveal>
+              <span className="section-tag mono">START FREE PILOT</span>
+              <h2 style={{ fontSize: 'clamp(1.85rem, 3.2vw, 2.5rem)', letterSpacing: '-0.035em', marginBottom: 14 }}>
+                Stop checking supplier PDFs by hand.
+              </h2>
+              <p style={{ marginBottom: 28, fontSize: '1.05rem' }}>
+                Create your isolated firm workspace in 30 seconds and run your first 25 invoices
+                with full 3-way PO matching free.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <Link href="/signup" className="btn btn-light btn-lg">
+                  <span>Start 25-Doc Free Pilot</span>
+                  <ArrowRightIcon />
+                </Link>
+                <Link href="/login" className="btn btn-dark-outline btn-lg">
+                  Sign In to Workspace
+                </Link>
+              </div>
+            </ScrollReveal>
           </div>
         </section>
       </main>
@@ -405,10 +526,12 @@ export default function LandingPage() {
       <footer className="footer">
         <div
           className="container"
-          style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}
+          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}
         >
-          <span>© 2026 LedgerMatch AI. Clean Architecture · PostgreSQL 16 RLS · BigInt Precision.</span>
-          <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
+          <span className="mono" style={{ fontSize: '0.8rem' }}>
+            © {new Date().getFullYear()} LedgerMatch AI · PostgreSQL 16 RLS · BigInt Precision
+          </span>
+          <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap' }}>
             <Link href="/terms">Terms</Link>
             <Link href="/privacy">Privacy</Link>
             <Link href="/refund-policy">Refund Policy</Link>

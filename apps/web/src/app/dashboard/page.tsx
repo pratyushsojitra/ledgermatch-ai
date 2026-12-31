@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'rea
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { API_URL, apiFetch, extractApiError, getCsrfToken } from '../../lib/api';
+import { BrandMarkSvg } from '../../components/Icons';
 import { Spinner } from '../../components/Spinner';
 
 interface MeResponse {
@@ -583,7 +584,9 @@ export default function DashboardPage() {
       <aside className="sidebar">
         <div>
           <Link href="/" className="brand">
-            <span className="brand-mark">LM</span>
+            <span className="brand-mark">
+              <BrandMarkSvg />
+            </span>
             <span>LedgerMatch</span>
           </Link>
 

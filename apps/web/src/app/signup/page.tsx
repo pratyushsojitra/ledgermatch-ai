@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { BrandMarkSvg } from '../../components/Icons';
 import { GoogleAuthButton } from '../../components/GoogleAuthButton';
 import { Spinner } from '../../components/Spinner';
 import { apiFetch } from '../../lib/api';
@@ -56,7 +57,9 @@ export default function SignupPage() {
     <main className="auth-shell">
       <div className="auth-card">
         <Link href="/" className="brand" style={{ marginBottom: 20 }}>
-          <span className="brand-mark">LM</span>
+          <span className="brand-mark">
+            <BrandMarkSvg />
+          </span>
           <span>LedgerMatch</span>
         </Link>
 
